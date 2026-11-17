@@ -15,7 +15,13 @@
       </div>
     </el-card>
     <el-card class="page-card graph-card">
+      <!--
+        :key 与教师端图谱页保持一致：按「课程 + 文档」强制重建画布。
+        不重建时，切换文档要排在上一份数据的布局动画之后（力导向最长约 10 秒），
+        表现为「加载中不能换文档」；重建则立即销毁旧实例并按新文档加载。
+      -->
       <GraphCanvas
+        :key="`browse-${courseId}-${documentId}`"
         ref="graphRef"
         :course-id="courseId"
         :document-id="documentId"
@@ -34,11 +40,11 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import GraphCanvas from '../GraphCanvas.vue'
 
-defineProps({
+const props = defineProps({
   courseId: { type: [String, Number], default: '' },
   documentId: { type: [String, Number], default: '' },
   masteredKpIds: { type: Array, default: () => [] },
@@ -52,6 +58,10 @@ const emit = defineEmits(['node-click'])
 const graphRef = ref(null)
 const searchText = ref('')
 const stats = ref(null)
+
+// 画布按文档重建，新文档渲染完成前 @stats 不会触发：
+// 清掉上一篇的统计，避免「画布已是新文档、统计还是旧文档」的错位
+watch(() => [props.courseId, props.documentId], () => { stats.value = null })
 
 function refresh() {
   graphRef.value?.refresh()

@@ -609,7 +609,7 @@ cp .env.example .env          # Windows CMD: copy .env.example .env
 \texttt{NEO4J\_USER} & $\checkmark$ & \texttt{neo4j} \\
 \texttt{NEO4J\_PASSWORD} & $\checkmark$ & 2.4.1 中设置的密码 \\
 \texttt{SECRET\_KEY} & $\checkmark$ & JWT 签名密钥，见下方生成方法 \\
-\texttt{SQLITE\_DB\_PATH} & $\square$ & 默认 \texttt{./data/app.db}（相对 \texttt{backend/}） \\
+\texttt{SQLITE\_DB\_PATH} & $\square$ & 默认 \texttt{./data/app.db}（相对 \texttt{backend/}）；\textbf{建议改为仓库外路径}（如 \texttt{../../kg-data/app.db}）——历史提交曾跟踪 \texttt{backend/data/app.db}，切分支会静默覆盖本地库（见 \texttt{问题修复记录.md} 第 7 条） \\
 \texttt{UPLOAD\_DIR} & $\square$ & 默认 \texttt{./data/uploads} \\
 \texttt{DEFAULT\_ADMIN\_USERNAME} & $\square$ & 默认 \texttt{sysadmin} \\
 \texttt{DEFAULT\_ADMIN\_PASSWORD} & $\square$ & 见 2.6.1 \\
@@ -841,7 +841,7 @@ Prompt 版本 & v1.5（定稿） \\
 
 \begin{enumerate}
 \item \textbf{不要使用 \texttt{--reload}}。它面向开发，会监听文件变化重启，且性能更低。
-\item \textbf{前端打包}：\texttt{npm run build} 产出 \texttt{frontend-vue/dist/}，交由 Nginx 等服务托管；此时需把 Nginx 的 \texttt{/api} 反向代理到后端 8000 端口，替代 Vite 的开发代理。
+\item \textbf{前端打包}：\texttt{npm run build} 产出 \texttt{frontend-vue/dist/}，交由 Nginx 等服务托管；此时需把 Nginx 的 \texttt{/api} 反向代理到后端 8000 端口，替代 Vite 的开发代理。也可以设置 \texttt{FRONTEND\_DIST} 由后端直接托管（一键脚本 \texttt{python start.py --public} 会自动打包并注入），只暴露 8000 一个端口；对外访问与内网穿透方案见 外网访问指南.md。
 \item \textbf{多进程部署的适用条件}：
 \end{enumerate}
 \begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small,frame=single,framesep=4pt,rulecolor=\color{codeframe}]
@@ -857,7 +857,7 @@ Prompt 版本 & v1.5（定稿） \\
 在本项目的预期负载下（课堂规模、数十人并发），\textbf{单进程配合异步即可满足}；\texttt{--workers} 主要用于提高并发请求吞吐，需结合实际压测结果确定。
 
 \begin{enumerate}
-\item \textbf{收紧 CORS}：当前后端 \texttt{allow\_origins=["*"]} 全放行（便于开发）。对外部署必须改为具体域名。
+\item \textbf{CORS 与同源部署}：后端默认只允许 \texttt{http://localhost:5173} / \texttt{http://127.0.0.1:5173}（\textbf{不是} \texttt{*}，见 \texttt{backend/app/core/config.py}）。推荐用「前端构建产物由后端单端口托管」的同源方式对外（\texttt{python start.py --public}），此时根本不需要 CORS；若坚持前后端分域部署，再把 \texttt{CORS\_ORIGINS} 配成实际域名。
 \item \textbf{启用 HTTPS}：由反向代理终止 TLS。
 \item \textbf{显式配置引导密码}，避免依赖启动日志。
 \end{enumerate}
@@ -3228,7 +3228,7 @@ DeepSeek 不可用 & 无法抽取新文档；问答无法生成回答 & 等待�
 \texttt{NEO4J\_USER} & $\checkmark$ & \texttt{neo4j} & Neo4j 用户名 \\
 \texttt{NEO4J\_PASSWORD} & $\checkmark$ & — & Neo4j 密码 \\
 \texttt{SECRET\_KEY} & $\checkmark$ & — & JWT 签名密钥，\textbf{必须修改} \\
-\texttt{SQLITE\_DB\_PATH} & $\square$ & \texttt{./data/app.db} & 相对 \texttt{backend/} 目录 \\
+\texttt{SQLITE\_DB\_PATH} & $\square$ & \texttt{./data/app.db} & 相对 \texttt{backend/} 目录；建议指向仓库外，避免切分支覆盖本地库 \\
 \texttt{UPLOAD\_DIR} & $\square$ & \texttt{./data/uploads} & 相对 \texttt{backend/} 目录 \\
 \texttt{DEFAULT\_ADMIN\_USERNAME} & $\square$ & \texttt{sysadmin} & 管理员引导账号名 \\
 \texttt{DEFAULT\_ADMIN\_PASSWORD} & $\square$ & 随机生成 & \textbf{仅账号不存在时生效} \\

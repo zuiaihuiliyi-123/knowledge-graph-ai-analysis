@@ -178,6 +178,14 @@ class Settings:
     CORS_ORIGINS: str = os.getenv(
         "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 
+    # 接口文档开关（/docs、/redoc、/openapi.json）。开发与答辩演示默认开启；
+    # 公网长期部署建议 DOCS_ENABLED=0，避免把全部接口形状公开给陌生人。
+    # 注意：单端口托管前端（FRONTEND_DIST）时，关闭文档不影响 SPA 回退。
+    DOCS_ENABLED: bool = (
+        os.getenv("DOCS_ENABLED", "1").strip().lower()
+        not in ("0", "false", "no", "off")
+    )
+
     # 日志级别（DEBUG/INFO/WARNING/ERROR）
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
 

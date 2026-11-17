@@ -23,6 +23,8 @@ cp backend/.env.example backend/.env   # 然后编辑填入真实值
 # 一键启动（仓库根目录；自动检查依赖并启动 Neo4j（可选）+ 后端 + 前端）
 python start.py                  # Windows 也可双击 start.bat
 python start.py --check          # 只检查环境/端口/数据库
+python start.py --public         # 对外模式：打包前端并由后端 8000 单端口托管
+                                 # （局域网/内网穿透，见 docs/外网访问指南.md）
 
 # 启动后端（在 backend/ 目录下）
 python -m uvicorn app.main:app --reload

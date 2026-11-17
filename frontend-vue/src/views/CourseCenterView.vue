@@ -195,6 +195,14 @@
             title="加入方式说明"
             description="「直接加入」的课程输入加课码后立即可学习；「审核后加入」的课程需要等教师同意，可在「我的课程 → 申请中」查看进度。"
           />
+          <el-alert
+            v-else
+            type="info"
+            :closable="false"
+            show-icon
+            title="教师加入说明"
+            description="教师账号通过加课码加入会进入待审核（「直接加入」仅对学生生效），需课程创建者确认后才获得教学管理权限。如需免审核加入，请让创建者发送「协作教师」邀请链接。"
+          />
         </div>
       </el-tab-pane>
     </el-tabs>

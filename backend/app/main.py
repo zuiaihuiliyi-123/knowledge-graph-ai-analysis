@@ -2,14 +2,18 @@
 FastAPI 应用入口
 """
 import logging
+import mimetypes
+import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .core.config import settings
 from .core import metrics
@@ -103,7 +107,44 @@ app = FastAPI(
     version=settings.VERSION,
     description="基于AIGC的课程知识图谱智能构建与学习系统",
     lifespan=lifespan,
+    # 接口文档默认开放（开发/答辩演示方便）；公网长期部署建议 DOCS_ENABLED=0，
+    # 避免把全部接口形状公开给陌生人。关掉后 /docs、/redoc、/openapi.json 均 404。
+    docs_url="/docs" if settings.DOCS_ENABLED else None,
+    redoc_url="/redoc" if settings.DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if settings.DOCS_ENABLED else None,
 )
+
+# ---- 单端口对外部署：可选托管前端构建产物（说明见 docs/外网访问指南.md）----
+# 默认关闭，行为与之前完全一致：开发时前端由 Vite(:5173) 提供、/api 反代到 8000。
+# 需要「别人的电脑用浏览器直接访问」时（局域网 / 内网穿透 / 云服务器），设置
+#   FRONTEND_DIST=<仓库>/frontend-vue/dist
+# 前端与 API 由 8000 **同源**提供：只暴露一个端口、无需 CORS、也只需一条隧道，
+# 且不会把 Vite 开发服务器（不适合公网）暴露出去。改前端后要重新 npm run build。
+_FRONTEND_DIST: Path | None = None
+
+
+def _resolve_frontend_dist() -> Path | None:
+    raw = (os.getenv("FRONTEND_DIST") or "").strip()
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        # 相对路径按 backend/ 解析（与 UPLOAD_DIR 等既有路径变量保持一致）
+        path = Path(__file__).resolve().parents[1] / path
+    path = path.resolve()
+    if (path / "index.html").is_file():
+        return path
+    _logger.warning(
+        "FRONTEND_DIST=%s 下缺少 index.html，前端静态托管未启用；"
+        "请先在 frontend-vue 目录执行 npm run build（或 python start.py --public）",
+        raw,
+    )
+    return None
+
+
+_FRONTEND_DIST = _resolve_frontend_dist()
+if _FRONTEND_DIST is not None:
+    _logger.info("已启用前端静态托管：%s", _FRONTEND_DIST)
 
 
 @app.middleware("http")
@@ -220,6 +261,10 @@ app.include_router(admin_fusion.router)
 
 @app.get("/")
 async def root():
+    # 单端口对外部署时根路径直接给前端页面；未启用时保持原来的 JSON 问候。
+    if _FRONTEND_DIST is not None:
+        return FileResponse(_FRONTEND_DIST / "index.html",
+                            headers={"Cache-Control": "no-cache"})
     return {
         "message": f"欢迎使用{settings.PROJECT_NAME}",
         "version": settings.VERSION
@@ -258,3 +303,42 @@ async def health_dependencies():
         "status": "ok" if all(v == "ok" for v in deps.values()) else "degraded",
         "dependencies": deps,
     }
+
+
+# ---- 前端静态资源与 SPA 回退（仅在设置了 FRONTEND_DIST 时注册）----
+# 注册顺序很重要：必须放在所有 API、/health、/docs 路由之后。Starlette 按注册顺序
+# 匹配，兜底路由放最后才不会吞掉上面的接口。
+if _FRONTEND_DIST is not None:
+    # Windows 注册表把 .mjs 记为 text/plain，而 Starlette 的 StaticFiles 直接沿用
+    # mimetypes 的探测结果。PDF.js 的 worker 是 .mjs，浏览器对 module worker 做
+    # 严格 MIME 校验，text/plain 会被拒绝执行 → 对外模式下（后端托管 dist）PDF
+    # 一律打不开（"Setting up fake worker failed"）。开发模式由 Vite 提供资源，
+    # 所以只在 --public / 内网穿透部署时暴露。先 init() 再 add_type：反过来会被
+    # 一次惰性 init 读取注册表后的值覆盖回去。
+    mimetypes.init()
+    mimetypes.add_type("text/javascript", ".mjs")
+
+    _assets_dir = _FRONTEND_DIST / "assets"
+    if _assets_dir.is_dir():
+        # Vite 产物文件名带内容哈希，可放心长缓存
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)),
+                  name="frontend-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_frontend(full_path: str):
+        """前端静态文件 + Vue Router（history 模式）的 SPA 回退。
+
+        `/api`、`/health`、`/docs` 前缀未命中具体路由时必须返回 404，不能回退成
+        index.html——否则前端 axios 会把 HTML 当 JSON 解析，报错完全无法定位。
+        """
+        if (full_path == "health" or full_path.startswith("health/")
+                or full_path.startswith(("api/", "docs", "redoc", "openapi.json"))):
+            raise HTTPException(status_code=404, detail="Not Found")
+        # 目录穿越防护：解析后必须仍位于 dist 内（如 /../../backend/.env）
+        target = (_FRONTEND_DIST / full_path).resolve()
+        if full_path and target.is_file() and target.is_relative_to(_FRONTEND_DIST):
+            return FileResponse(target)
+        # history 模式：/login、/courses/1 刷新时磁盘上无对应文件，交给前端路由接管
+        return FileResponse(_FRONTEND_DIST / "index.html",
+                            headers={"Cache-Control": "no-cache"})
+

@@ -14,6 +14,8 @@
     python start.py --backend-only  # 只启动后端
     python start.py --frontend-only # 只启动前端
     python start.py --no-db         # 跳过 Neo4j 检查/启动
+    python start.py --public        # 对外模式：打包前端，由后端 8000 单端口提供
+                                    # （局域网访问 / 内网穿透，见 docs/外网访问指南.md）
 """
 from __future__ import annotations
 
@@ -595,6 +597,59 @@ def _wait_http(url: str, proc: subprocess.Popen, label: str, timeout: int = 120)
     raise StartupError(f"{label}启动超时（{timeout}s）：{url}")
 
 
+def _lan_ip() -> str:
+    """尽力猜本机局域网 IP（只用于打印提示，不参与启动逻辑）。"""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        # 不会真的发包：只为让内核选出默认出口网卡的地址；断网时退回主机名解析。
+        sock.connect(("8.8.8.8", 80))
+        return sock.getsockname()[0]
+    except OSError:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return "127.0.0.1"
+    finally:
+        sock.close()
+
+
+def build_frontend(npm: str, force: bool = True) -> Path:
+    """打包前端，返回 dist 目录。force=False 且已有产物时直接复用。"""
+    dist = FRONTEND_DIR / "dist"
+    index = dist / "index.html"
+    if index.is_file() and not force:
+        info(f"复用已有前端构建产物：{dist}（如需刷新请去掉 --no-build）")
+        return dist
+    step("打包前端（npm run build）")
+    result = _run([npm, "run", "build"], cwd=FRONTEND_DIR, timeout=1800, capture=False)
+    if result.returncode != 0:
+        raise StartupError("前端打包失败（npm run build），详情见上方日志")
+    if not index.is_file():
+        raise StartupError(f"前端打包完成但未找到 {index}")
+    info(f"前端构建产物：{dist}")
+    return dist
+
+
+def print_public_access() -> None:
+    """--public 模式启动完成后打印对外访问提示（局域网 / 内网穿透）。"""
+    lan = _lan_ip()
+    info("")
+    info("== 对外访问（单端口：前端与 API 同源，只需暴露 8000）==")
+    info(f"  本机浏览器：http://{BACKEND_HOST}:{BACKEND_PORT}")
+    if lan not in ("127.0.0.1", "0.0.0.0"):
+        info(f"  同一局域网：http://{lan}:{BACKEND_PORT}")
+        info(f"    Windows 防火墙需放行 TCP {BACKEND_PORT}（管理员 PowerShell：")
+        info(f"      New-NetFirewallRule -DisplayName 'KG-{BACKEND_PORT}' -Direction Inbound "
+             f"-Protocol TCP -LocalPort {BACKEND_PORT} -Action Allow）")
+    info("  公网：另开终端运行内网穿透客户端，指向 http://127.0.0.1:8000，例如：")
+    info("      cloudflared tunnel --url http://127.0.0.1:8000")
+    info("    其他方案（cpolar / natapp / frp / 云服务器）与安全检查清单见 "
+         "docs/外网访问指南.md")
+    info("")
+    warn("公网暴露前请改掉引导账号密码、确认学生注册策略，"
+         "并知悉 LLM / Embedding 费用由本机 .env 里的 Key 承担")
+
+
 def _child_env(frontend: bool = False) -> dict[str, str]:
     env = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
     if frontend:
@@ -621,7 +676,7 @@ def check_mode(py: Path | None, npm: str | None, args: argparse.Namespace,
             issues += 1
         else:
             info(f"后端端口 {BACKEND_PORT}：可用")
-    if not args.backend_only:
+    if not args.backend_only and not args.public:
         if frontend_reuse:
             info(f"前端端口 {FRONTEND_PORT}：已在运行，将复用")
         elif _port_open(FRONTEND_HOST, FRONTEND_PORT):
@@ -643,7 +698,10 @@ def check_mode(py: Path | None, npm: str | None, args: argparse.Namespace,
     if npm:
         info(f"前端 npm：{npm}")
     info(f"后端地址：{backend_url}")
-    info(f"前端地址：{frontend_url}")
+    if args.public:
+        info(f"对外模式：前端由后端单端口提供（打包后 http://127.0.0.1:{BACKEND_PORT}）")
+    else:
+        info(f"前端地址：{frontend_url}")
     if issues:
         info("\n检查完成：发现端口冲突，请先处理后再启动。")
         return 1
@@ -656,6 +714,10 @@ def run(args: argparse.Namespace) -> int:
     allow_install = not (args.no_install or check_only)
     need_backend = not args.frontend_only
     need_frontend = not args.backend_only
+    if args.public:
+        # 对外模式下不再启动 Vite 开发服务器：前端用构建产物，由后端同源托管。
+        # 与 --frontend-only 的互斥校验放在 try 内，保证以可读提示而不是堆栈退出。
+        need_frontend = False
 
     info("=" * 72)
     info("  课程知识图谱智能构建与学习系统 — 一键启动")
@@ -663,6 +725,8 @@ def run(args: argparse.Namespace) -> int:
 
     manager = ProcessManager()
     try:
+        if args.public and args.frontend_only:
+            raise StartupError("--public 与 --frontend-only 互斥：--public 由后端单端口提供前端")
         backend_occupied = need_backend and _port_open(BACKEND_HOST, BACKEND_PORT)
         frontend_occupied = need_frontend and _port_open(FRONTEND_HOST, FRONTEND_PORT)
         backend_reuse = backend_occupied and _is_our_backend()
@@ -683,7 +747,21 @@ def run(args: argparse.Namespace) -> int:
         # 已复用的服务不需要再检查/安装依赖；只有真正要启动的一端才做预检。
         py = (resolve_python(args, allow_install)
               if need_backend and not backend_reuse else None)
-        npm = resolve_npm(allow_install) if need_frontend and not frontend_reuse else None
+        npm = (resolve_npm(allow_install)
+               if (need_frontend and not frontend_reuse) or args.public else None)
+
+        dist = None
+        if args.public:
+            if check_only:
+                # 环境检查模式：不打包、不启动，端口占用只提示不阻塞
+                pass
+            elif backend_reuse:
+                raise StartupError(
+                    "检测到本项目后端已在运行，无法确认它是否托管前端页面。\n"
+                    "  请先关闭已有后端进程，再重新执行 python start.py --public"
+                )
+            else:
+                dist = build_frontend(npm, force=not args.no_build)
 
         if check_only:
             return check_mode(py, npm, args, manager, backend_reuse, frontend_reuse)
@@ -696,12 +774,24 @@ def run(args: argparse.Namespace) -> int:
 
         backend_proc = None
         if need_backend and not backend_reuse:
+            # --public 时绑定 0.0.0.0：同一局域网可直接访问；内网穿透客户端本机连
+            # 127.0.0.1 也能工作（不需要在路由器上做端口映射）。
+            bind_host = "0.0.0.0" if args.public else BACKEND_HOST
             cmd = [str(py), "-m", "uvicorn", "app.main:app",
-                   "--host", BACKEND_HOST, "--port", str(BACKEND_PORT)]
+                   "--host", bind_host, "--port", str(BACKEND_PORT)]
             if args.reload:
                 cmd.append("--reload")
-            step("启动后端 FastAPI")
-            backend_proc = manager.spawn("后端", cmd, BACKEND_DIR, _child_env())
+            if args.public:
+                # 内网穿透客户端从 127.0.0.1 连入，真实访客 IP 在 X-Forwarded-For 里。
+                # 只信任来自回环的转发头：LAN 直连（源 IP 不是 127.0.0.1）伪造的头会被忽略。
+                # 这样登录限流（auth.py 按 request.client.host 计）与审计日志都按真实 IP，
+                # 否则所有隧道访客共用 127.0.0.1，任何人输错 8 次就能把 admin 锁死 10 分钟。
+                cmd += ["--proxy-headers", "--forwarded-allow-ips=127.0.0.1"]
+            backend_env = _child_env()
+            if dist is not None:
+                backend_env["FRONTEND_DIST"] = str(dist)
+            step("启动后端 FastAPI" + ("（单端口托管前端）" if args.public else ""))
+            backend_proc = manager.spawn("后端", cmd, BACKEND_DIR, backend_env)
             _wait_http(f"http://{BACKEND_HOST}:{BACKEND_PORT}/health", backend_proc, "后端")
             info(f"后端就绪：http://{BACKEND_HOST}:{BACKEND_PORT}  "
                  f"（接口文档 /docs）")
@@ -716,7 +806,11 @@ def run(args: argparse.Namespace) -> int:
             _wait_http(f"http://{FRONTEND_HOST}:{FRONTEND_PORT}/", frontend_proc, "前端")
             info(f"前端就绪：http://{FRONTEND_HOST}:{FRONTEND_PORT}")
 
-        if need_frontend and not args.no_browser:
+        if args.public:
+            if not args.no_browser:
+                webbrowser.open(f"http://{BACKEND_HOST}:{BACKEND_PORT}")
+                info("已在本机浏览器打开页面")
+        elif need_frontend and not args.no_browser:
             webbrowser.open(f"http://{FRONTEND_HOST}:{FRONTEND_PORT}")
             info("已在浏览器中打开前端页面")
 
@@ -725,6 +819,8 @@ def run(args: argparse.Namespace) -> int:
             return 0
 
         info("\n启动完成。按 Ctrl+C 停止由本脚本启动的进程。")
+        if args.public:
+            print_public_access()
         if backend_reuse:
             info("[提示] 后端是复用的已有进程，Ctrl+C 不会关闭它。")
         if frontend_reuse:
@@ -769,6 +865,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="启动完成后不自动打开浏览器")
     parser.add_argument("--reload", action="store_true",
                         help="后端启用 uvicorn --reload（改代码自动重载）")
+    parser.add_argument("--public", action="store_true",
+                        help="对外访问模式：打包前端并由后端单端口(8000)提供，"
+                             "供局域网/内网穿透使用（见 docs/外网访问指南.md）")
+    parser.add_argument("--no-build", action="store_true",
+                        help="配合 --public：复用已有 frontend-vue/dist，不重新打包")
     parser.add_argument("--neo4j-home", metavar="DIR",
                         help="Neo4j 安装目录（也可用环境变量 NEO4J_HOME）")
     parser.add_argument("--python", metavar="PYTHON",
