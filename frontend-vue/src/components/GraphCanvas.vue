@@ -198,12 +198,14 @@ const dataVersion = ref(0) // 原始数据版本号（响应式）：换文档 /
 let renderedVersion = -1 // 画布中实际渲染的数据版本（非响应式，仅在异步渲染流程内读写）
 let renderedNodeIdSet = new Set() // 画布上实际的节点 id 集合（用于判断强调更新是否安全）
 let renderedEdgeIdSet = new Set() // 画布上实际的边 id 集合
+let renderedNodeTypes = new Map() // 画布上实际的节点元素类型（circle/diamond/star/rect）
 let loadToken = 0 // 加载请求序号：只认最后一次请求的结果，防旧响应覆盖新数据
 let rendering = false // 是否已有一次渲染在飞（G6 的批处理不允许两次渲染重叠）
 let renderQueued = false // 渲染期间又来了渲染请求：跑完当前这轮后用最新数据补跑
 let resizePending = false // 渲染期间容器尺寸变化：等这轮渲染结束后再做一次 resize+重绘
 let sizePending = false // 容器尺寸为 0（页签隐藏）导致渲染被推迟：等可见后补一次完整渲染
 let rehighlightPending = false // 渲染期间的强调变化：等渲染结束后补一次
+let positionSeed = new Map() // 上一次画布上的节点坐标：整图重建时作为布局初始位置，避免全部堆在原点
 let destroyed = false // 组件已卸载：阻止排队中的异步渲染继续操作已销毁的 G6 实例
 let resizeObserver = null
 let resizeTimer = null
@@ -545,8 +547,11 @@ async function applyLayout(mode, force = false) {
   }
 }
 
-// 组装完整渲染数据（含基础样式 + 聚焦/搜索强调），供 setData 与 update 复用
-function buildGraphData() {
+// 组装完整渲染数据（含基础样式 + 聚焦/搜索强调），供 setData 与 update 复用。
+// seedPositions 只在「整图重建」时为 true：只有那时才需要给节点塞布局初值。
+// 轻量的强调更新（rehighlight）绝不能带坐标——否则会把节点拖回上一次记录的初值位置，
+// 表现为点一下「已掌握」整张图突然缩成一圈（甚至挤成一个点）。
+function buildGraphData({ seedPositions = false } = {}) {
   const nodeSet = new Set(visibleNodeIds.value)
   const pathSet = pathNameSet()
   const pathSeq = pathIdSequence()
@@ -670,6 +675,29 @@ function buildGraphData() {
       return { id, type: layoutMode.value === 'tree' ? 'rect' : shape, style, data: n }
     })
 
+  // 布局初值（仅整图重建）：已有节点沿用画布上的当前位置；新出现的节点先按圆周铺开。
+  // 否则力导向布局对没有坐标的节点从原点起步——所有知识点会先挤成一个点、再慢慢散开，
+  // 首次打开/换文档时会看到明显的“全挤在中间”的空窗期。
+  if (seedPositions) {
+    const el = containerRef.value
+    const cw = el?.clientWidth || 800
+    const ch = el?.clientHeight || 600
+    const centerX = cw / 2
+    const centerY = ch / 2
+    const ringRadius = Math.max(120, Math.min(cw, ch) * 0.32)
+    gNodes.forEach((gn, i) => {
+      const seed = positionSeed.get(gn.id)
+      if (seed) {
+        gn.style.x = seed.x
+        gn.style.y = seed.y
+        return
+      }
+      const angle = (2 * Math.PI * i) / Math.max(1, gNodes.length)
+      gn.style.x = centerX + ringRadius * Math.cos(angle)
+      gn.style.y = centerY + ringRadius * Math.sin(angle)
+    })
+  }
+
   const isTree = layoutMode.value === 'tree'
   const nodeFill = {}
   for (const gn of gNodes) nodeFill[gn.id] = gn.style.fill
@@ -765,7 +793,9 @@ async function renderGraph() {
       }
       await initGraph()
       if (!graph || destroyed) return
-      const d = buildGraphData()
+      // 清空前先记下节点当前坐标，作为这一次重建的布局初值
+      positionSeed = capturePositions()
+      const d = buildGraphData({ seedPositions: true })
       // 整图重建前彻底清空画布元素。
       // G6 5.1.1 在多轮 setData/render 叠加、尤其是「树图 ↔ 其它视图」切换边元素类型
       // （cubic-horizontal ↔ quadratic）时，会把旧边元素留在画布上
@@ -774,10 +804,17 @@ async function renderGraph() {
       // stopLayout 先终止仍在迭代的力导向布局，clear 再销毁元素容器并按最新数据重建，
       // 旧边无论处于什么状态都不会被复用。
       try {
+        // 注：positionSeed 已在 buildGraphData 之前捕获，见上方说明
         graph.stopLayout()
+        // 元素更新动画（如掌握标记的徽标过渡）还在跑时直接 clear 会把这个元素销毁，
+        // 动画下一帧仍会对已销毁的元素执行 onframe → G6 内部报
+        // "Cannot read properties of undefined (reading 'getLocalBounds')"，绘制中断。
+        // 先取消所有在飞的元素动画，再清空重建。
+        stopElementAnimations()
         await graph.clear()
         renderedNodeIdSet = new Set(d.nodes.map((n) => String(n.id)))   // 记录画布实际持有的元素
         renderedEdgeIdSet = new Set(d.edges.map((e) => String(e.id)))
+        renderedNodeTypes = new Map(d.nodes.map((n) => [String(n.id), n.type]))
         graph.setData(d)
         await graph.render()
       } catch (e) {
@@ -792,6 +829,34 @@ async function renderGraph() {
     rendering = false
     drainPending()
   }
+}
+
+// 取消所有在飞的元素动画（G6 没有公开 API，只能操作内部 Animation 控制器）
+function stopElementAnimations() {
+  const ctrl = graph?.context?.animation
+  if (!ctrl) return
+  for (const animation of [...(ctrl.animations || [])]) {
+    try {
+      if (typeof animation.cancel === 'function') animation.cancel()
+      else if (typeof animation.finish === 'function') animation.finish()
+    } catch {
+      /* 动画已结束 / 已销毁：忽略 */
+    }
+  }
+  if (ctrl.animations) ctrl.animations.clear()
+  if (Array.isArray(ctrl.tasks)) ctrl.tasks = []
+}
+
+// 记录当前画布上的节点坐标（供下一次整图重建作为布局初值）
+function capturePositions() {
+  const pos = new Map()
+  if (!graph) return pos
+  for (const n of graph.getNodeData()) {
+    const x = n.style?.x
+    const y = n.style?.y
+    if (Number.isFinite(x) && Number.isFinite(y)) pos.set(String(n.id), { x, y })
+  }
+  return pos
 }
 
 // 渲染结束后补跑期间积压的尺寸变化 / 强调更新
@@ -833,10 +898,19 @@ async function rehighlight() {
   }
   if (!canvasHasCurrentData()) return
   const d = buildGraphData()
-  const allKnown =
+  // 可见集必须与画布上持有的元素**完全一致**才走轻量更新：
+  // 多了要重建（新露出的节点），少了也要重建（旧的多余节点会留在画布上）
+  const sameSet =
+    d.nodes.length === renderedNodeIdSet.size &&
+    d.edges.length === renderedEdgeIdSet.size &&
     d.nodes.every((n) => renderedNodeIdSet.has(String(n.id))) &&
     d.edges.every((e) => renderedEdgeIdSet.has(String(e.id)))
-  if (!allKnown) {
+  // 节点元素类型会随「当前学习 / 推荐学习 / 已掌握」变化（圆点 ↔ 菱形 ↔ 星形）。
+  // G6 5.1.1 对同 id 元素做类型切换时会销毁旧元素再建新元素，批处理里仍可能引用旧元素
+  // （画布报 getLocalBounds 相关异常，更新中断后关系连线消失）。
+  // 遇到类型变化直接走整图重建：元素类型一致，不触发 G6 的这条缺陷路径。
+  const sameTypes = d.nodes.every((n) => renderedNodeTypes.get(String(n.id)) === n.type)
+  if (!sameSet || !sameTypes) {
     await renderGraph()
     return
   }
@@ -985,6 +1059,12 @@ async function handleResize() {
   try {
     graph.resize()
     await graph.draw()   // 仅重绘：布局结果继续有效，避免每次窗口缩放都重跑 300 轮力导向
+    // G6 的 fitView 是相对缩放：若历史上有一次在 0×0 画布上适配过，缩放会被压成 0，
+    // 之后无论怎么 fitView 都会保持 0（所有节点缩成中间一个点）。这里做一次自愈。
+    const zoom = graph.getZoom?.()
+    if (typeof zoom === 'number' && (!Number.isFinite(zoom) || zoom <= 1e-3)) {
+      await graph.zoomTo(1)
+    }
     await graph.fitView()
   } catch {
     /* 初始化前 / 已销毁：忽略 */
@@ -1088,20 +1168,24 @@ watch(
 
 watch(
   () => props.highlightPath,
-  () => {
+  async () => {
     // 换文档途中不重渲染：此时 rawNodes 可能还是上一篇的，而路径是新的，
     // 用新路径去渲染旧数据会命中不存在的节点；loadGraph 的 renderGraph 会把最新路径一起渲染
     if (!canvasHasCurrentData() && graph) return
     if (!rawNodes.length) return
-    // 路径高亮可能改变可见集（强制露出路径节点），统一重布局
-    renderGraph()
-    centerOnPath()
+    // 定位知识点（「开始学习」/总览/收藏等）只是改高亮：优先走轻量强调更新，
+    // 只有路径把新节点强制露出（可见集变化）时才在 rehighlight 内部退化为整图渲染。
+    // 之前这里无条件 renderGraph，每次定位都清空画布重跑 10 秒布局，节点会先挤成一团。
+    await rehighlight()
+    if (!destroyed) centerOnPath()
   }
 )
 
 // 单节点高亮 → 居中；多节点路径 → 适配全视图
 function centerOnPath() {
-  if (!graph || !rawNodes.length) return
+  // 容器不可见时不做视口变换：G6 的 fitView 用的是相对缩放，
+  // 在 0×0 画布上会把缩放算成 0，之后所有节点都会缩成中间一个点。
+  if (!graph || !rawNodes.length || !containerReady()) return
   const seq = pathIdSequence()
   if (seq.length === 1) {
     graph.focusElement(seq[0], { animation: { duration: 300 } })
