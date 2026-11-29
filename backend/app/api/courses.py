@@ -33,7 +33,7 @@ router = APIRouter(prefix="/api/v1/courses", tags=["课程管理"])
 # ---------------- 创建 / 列表 ----------------
 
 @router.post("")
-async def create_course(body: CourseCreate, current_user: dict = Depends(require_teacher)):
+def create_course(body: CourseCreate, current_user: dict = Depends(require_teacher)):
     """创建课程（仅教师角色；teacher_id 取自登录用户）
 
     创建成功后会生成唯一加课码，并把创建者登记为 approved 教师成员。
@@ -48,7 +48,7 @@ async def create_course(body: CourseCreate, current_user: dict = Depends(require
 
 
 @router.get("/discover")
-async def discover_courses(
+def discover_courses(
     keyword: str = Query(None, description="课程名/简介关键词"),
     category: str = Query(None, description="课程分类"),
     page: int = Query(1, ge=1),
@@ -61,7 +61,7 @@ async def discover_courses(
 
 
 @router.get("/my")
-async def my_courses(
+def my_courses(
     status: str = Query("approved", description="approved=我的课程；pending=申请中/被拒绝"),
     keyword: str = Query(None, description="课程名关键词"),
     page: int = Query(1, ge=1),
@@ -74,7 +74,7 @@ async def my_courses(
 
 
 @router.post("/join-by-code")
-async def join_by_code(body: JoinByCodeRequest,
+def join_by_code(body: JoinByCodeRequest,
                        current_user: dict = Depends(get_current_user)):
     """用加课码加入课程（是否需要审核由课程的加入方式决定）"""
     result = MemberService.join_by_code(current_user["user_id"], body.join_code, body.reason)
@@ -82,7 +82,7 @@ async def join_by_code(body: JoinByCodeRequest,
 
 
 @router.get("")
-async def list_courses(
+def list_courses(
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(10, ge=1, le=100, description="每页数量"),
     teacher_id: int = Query(None, description="按教师筛选（仅当等于自己的 user_id 时生效）"),
@@ -105,7 +105,7 @@ async def list_courses(
 
 
 @router.get("/{course_id}")
-async def get_course(course_id: int, current_user: dict = Depends(get_current_user)):
+def get_course(course_id: int, current_user: dict = Depends(get_current_user)):
     """课程详情（含文档/节点/关系统计、成员数、我的成员关系）"""
     perm = Permissions.require_course_read(course_id, current_user)
     if not perm["ok"]:
@@ -123,7 +123,7 @@ async def get_course(course_id: int, current_user: dict = Depends(get_current_us
 
 
 @router.put("/{course_id}")
-async def update_course(course_id: int, body: CourseUpdate,
+def update_course(course_id: int, body: CourseUpdate,
                         current_user: dict = Depends(require_teacher)):
     """更新课程信息（仅该课程教师，仅传入的字段生效）"""
     perm = Permissions.require_course_manage(course_id, current_user)
@@ -138,7 +138,7 @@ async def update_course(course_id: int, body: CourseUpdate,
 
 
 @router.delete("/{course_id}")
-async def delete_course(course_id: int, confirm: bool = Query(False, description="删除二次确认，须为 true"),
+def delete_course(course_id: int, confirm: bool = Query(False, description="删除二次确认，须为 true"),
                         current_user: dict = Depends(require_teacher)):
     """删除课程及其全部关联数据（仅课程创建者；文档/图谱/学习记录/成员/邀请）"""
     perm = Permissions.require_course_owner(course_id, current_user)
@@ -151,7 +151,7 @@ async def delete_course(course_id: int, confirm: bool = Query(False, description
 # ---------------- 加课码 / 加入方式 ----------------
 
 @router.get("/{course_id}/join-code")
-async def get_join_code(course_id: int, current_user: dict = Depends(require_teacher)):
+def get_join_code(course_id: int, current_user: dict = Depends(require_teacher)):
     """查看课程加课码（仅该课程教师）"""
     perm = Permissions.require_course_manage(course_id, current_user)
     if not perm["ok"]:
@@ -161,7 +161,7 @@ async def get_join_code(course_id: int, current_user: dict = Depends(require_tea
 
 
 @router.post("/{course_id}/join-code/refresh")
-async def refresh_join_code(course_id: int, current_user: dict = Depends(require_teacher)):
+def refresh_join_code(course_id: int, current_user: dict = Depends(require_teacher)):
     """刷新加课码（仅该课程教师；旧码立即失效）"""
     perm = Permissions.require_course_manage(course_id, current_user)
     if not perm["ok"]:
@@ -171,7 +171,7 @@ async def refresh_join_code(course_id: int, current_user: dict = Depends(require
 
 
 @router.put("/{course_id}/join-mode")
-async def update_join_mode(course_id: int, body: JoinModeUpdate,
+def update_join_mode(course_id: int, body: JoinModeUpdate,
                            current_user: dict = Depends(require_teacher)):
     """设置加入方式与是否公开（仅该课程教师）"""
     perm = Permissions.require_course_manage(course_id, current_user)
@@ -185,7 +185,7 @@ async def update_join_mode(course_id: int, body: JoinModeUpdate,
 
 
 @router.post("/{course_id}/apply")
-async def apply_to_course(course_id: int, body: ApplyRequest | None = None,
+def apply_to_course(course_id: int, body: ApplyRequest | None = None,
                           current_user: dict = Depends(get_current_user)):
     """从「发现课程」申请加入（公开课程；可填申请理由，始终进入待审核）"""
     reason = body.reason if body else None
@@ -194,7 +194,7 @@ async def apply_to_course(course_id: int, body: ApplyRequest | None = None,
 
 
 @router.delete("/{course_id}/apply")
-async def cancel_application(course_id: int,
+def cancel_application(course_id: int,
                              current_user: dict = Depends(get_current_user)):
     """撤回自己的加入申请（仅 pending 状态；撤回后课程重新出现在发现页）"""
     result = MemberService.cancel_application(current_user["user_id"], course_id)

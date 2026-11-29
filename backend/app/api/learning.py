@@ -22,7 +22,7 @@ def _reply(result: dict) -> dict:
 
 
 @router.post("/mark")
-async def mark_knowledge(request: MarkRequest, current_user: dict = Depends(get_current_user)):
+def mark_knowledge(request: MarkRequest, current_user: dict = Depends(get_current_user)):
     """标记/更新知识点掌握状态（默认 MASTERED 表示已掌握；需为课程成员）"""
     return _reply(LearningService.mark(
         current_user, request.course_id, request.document_id, request.kp_id,
@@ -30,7 +30,7 @@ async def mark_knowledge(request: MarkRequest, current_user: dict = Depends(get_
 
 
 @router.delete("/mark")
-async def unmark_knowledge(course_id: str, document_id: str, kp_id: str,
+def unmark_knowledge(course_id: str, document_id: str, kp_id: str,
                            current_user: dict = Depends(get_current_user)):
     """取消知识点掌握标记（删除对应学习记录）。
 
@@ -49,7 +49,7 @@ async def unmark_knowledge(course_id: str, document_id: str, kp_id: str,
 
 
 @router.get("/progress")
-async def get_progress(course_id: str = None, document_id: str = None,
+def get_progress(course_id: str = None, document_id: str = None,
                        current_user: dict = Depends(get_current_user)):
     """查询学生学习进度；指定 course_id + document_id 返回该文档进度，否则返回全部学习记录（按课程分组）。
 

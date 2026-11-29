@@ -9,12 +9,12 @@ import os
 import hashlib
 from datetime import datetime
 
+from ..core import cache
 from ..core.config import settings
 from ..core.database import db
 from ..core.permissions import Permissions
 from ..core.sql_database import sql_db
 from ..core.storage import document_relative_path, resolve_document_path
-from .document_parser import DocumentParser
 from .knowledge_extractor import KnowledgeExtractor
 from .kg_manager import KnowledgeGraphManager
 from . import task_state
@@ -28,11 +28,17 @@ _logger = logging.getLogger(__name__)
 # 并发（_MAX_CONCURRENCY），两者相乘仍处于可控范围。
 _PROCESS_CONCURRENCY = 2
 
-# 后台任务的 semaphore / 强引用 / 正在处理的 doc_id。
-# 全部是进程内状态：本项目只有单进程 uvicorn，刻意不引入 Redis/Celery。
+# 后台任务的 semaphore / 强引用。进程内状态；「正在处理」注册表走
+# cache.RunningRegistry（Redis 可用时跨进程共享，否则退回进程内集合）。
 _semaphore_state = {"loop": None, "sem": None}
-_running_docs = set()
 _background_tasks = set()
+_registry = cache.RunningRegistry()
+
+# 注册表心跳间隔（秒）：任务在跑时定期刷新，进程被杀后心跳停止、
+# 注册表条目在 RunningRegistry._STALE_SECONDS 后自动失效（文档可重试/被恢复收敛）。
+_HEARTBEAT_INTERVAL = 15
+
+_arq_pool_state = {"loop": None, "pool": None}
 
 
 def _get_semaphore() -> asyncio.Semaphore:
@@ -45,12 +51,9 @@ def _get_semaphore() -> asyncio.Semaphore:
 
 
 def _parse_file_sync(path: str) -> str:
-    """在线程中执行文档解析。
-
-    DocumentParser.parse 声明为 async，但内部是同步文件/PDF 读取；直接 await 会阻塞
-    事件循环，导致批量任务无法真正并发，故放进线程并各自跑一个临时事件循环。
-    """
-    return asyncio.run(DocumentParser.parse(path))
+    """在线程中执行文档解析（统一走 DocumentParser.parse_threaded 的底层入口）。"""
+    from .document_parser import _parse_blocking
+    return _parse_blocking(path)
 
 
 def _write_file_sync(path: str, content: bytes) -> None:
@@ -408,6 +411,14 @@ class DocumentService:
     @staticmethod
     async def _run_document_task(doc_id: int, resume: bool = False) -> None:
         """后台任务的统一入口：受并发 semaphore 约束，异常兜底落库。"""
+        stop_heartbeat = None
+        heartbeat_task = None
+        if cache.redis_enabled():
+            # Redis 模式下注册表靠心跳维持「活着」；进程死掉心跳即停，
+            # 条目自动失效（详见 cache.RunningRegistry 的说明）
+            stop_heartbeat = asyncio.Event()
+            heartbeat_task = asyncio.create_task(
+                DocumentService._heartbeat_loop(doc_id, stop_heartbeat))
         try:
             async with _get_semaphore():
                 await DocumentService._process_document(doc_id, resume=resume)
@@ -423,24 +434,70 @@ class DocumentService:
             except Exception:
                 pass
         finally:
-            _running_docs.discard(doc_id)
+            if stop_heartbeat is not None:
+                stop_heartbeat.set()
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+            _registry.discard(doc_id)
 
     @staticmethod
-    def _schedule_processing(doc_id: int, resume: bool = False) -> bool:
-        """把文档交给后台处理。同一文档重复调度返回 False。"""
-        if doc_id in _running_docs:
+    async def _heartbeat_loop(doc_id: int, stop: asyncio.Event) -> None:
+        """每 _HEARTBEAT_INTERVAL 秒刷新一次注册表心跳，直到任务结束。"""
+        while not stop.is_set():
+            _registry.heartbeat(doc_id)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=_HEARTBEAT_INTERVAL)
+            except asyncio.TimeoutError:
+                continue
+
+    @staticmethod
+    async def _get_arq_pool():
+        """按当前事件循环惰性创建 arq 连接池（池绑定创建时的 loop）。"""
+        loop = asyncio.get_running_loop()
+        if _arq_pool_state["pool"] is None or _arq_pool_state["loop"] is not loop:
+            from arq.connections import create_pool
+            _arq_pool_state["pool"] = await create_pool(cache.arq_redis_settings())
+            _arq_pool_state["loop"] = loop
+        return _arq_pool_state["pool"]
+
+    @staticmethod
+    async def _schedule_processing(doc_id: int, resume: bool = False) -> bool:
+        """把文档交给后台处理。同一文档重复调度返回 False。
+
+        TASK_QUEUE=local（默认）：本进程 asyncio 后台任务；
+        TASK_QUEUE=arq：入队到 ARQ（独立 worker 进程执行，见 app/worker.py），
+        多副本部署下任务不随 Web 进程重启丢失。
+        """
+        if doc_id in _registry.active_ids():
             return False
-        _running_docs.add(doc_id)
+        _registry.add(doc_id)
+        if settings.TASK_QUEUE == "arq":
+            try:
+                pool = await DocumentService._get_arq_pool()
+                await pool.enqueue_job("process_document", doc_id, resume=bool(resume))
+                return True
+            except Exception:  # noqa: BLE001 - 入队失败退回标失败由调用方处理
+                _logger.exception("ARQ 入队失败 doc_id=%s", doc_id)
+                _registry.discard(doc_id)
+                return False
         try:
             task = asyncio.create_task(
                 DocumentService._run_document_task(doc_id, resume=resume))
         except Exception:
-            _running_docs.discard(doc_id)
+            _registry.discard(doc_id)
             return False
         # 持有强引用，避免任务在完成前被 GC 回收
         _background_tasks.add(task)
         task.add_done_callback(_background_tasks.discard)
         return True
+
+    @staticmethod
+    def _schedule_from_sync(doc_id: int, resume: bool = False) -> bool:
+        """从**同步**上下文（启动恢复线程）调度：自建一次性事件循环跑完入队。
+
+        async 调用方请直接 `await _schedule_processing(...)`。
+        """
+        return asyncio.run(DocumentService._schedule_processing(doc_id, resume=resume))
 
     @staticmethod
     def _scope_exists(doc_id: int, course_id: int) -> bool:
@@ -459,9 +516,13 @@ class DocumentService:
 
     @staticmethod
     def has_running_documents(course_id: int) -> bool:
-        """该课程内是否有文档正由本进程的后台任务处理（删除课程前的检查）。"""
+        """该课程内是否有文档正在处理（删除课程前的检查）。
+
+        Redis 模式下注册表跨进程共享，别的实例在跑也能看到（见 cache.RunningRegistry）。
+        """
         docs = sql_db.list_documents_by_course(int(course_id))
-        return any(int(d["doc_id"]) in _running_docs for d in docs)
+        active = _registry.active_ids()
+        return any(int(d["doc_id"]) in active for d in docs)
 
     # ---------- 启动恢复（阶段 4） ----------
 
@@ -469,9 +530,10 @@ class DocumentService:
     def reconcile_interrupted(reason: str = "服务重启导致任务中断，可点击重试") -> dict:
         """处理「上一进程遗留的中间态」，返回 `{scanned, recovered, resumed}`。
 
-        为什么必须做：解析/抽取/建图都在**进程内**的 asyncio 任务里跑，状态却只写进了
-        SQLite。进程一旦重启（或崩溃），库里会永久停在 `PARSING` / `EXTRACTING` /
-        `BUILDING`——前端一直显示「处理中」，而实际上没有任何任务在跑。
+        为什么必须做：解析/抽取/建图都在后台任务里跑（local 模式在 Web 进程内，
+        arq 模式在 worker 进程内），状态却只写进了 SQLite。进程一旦重启（或崩溃），
+        库里会永久停在 `PARSING` / `EXTRACTING` / `BUILDING`——前端一直显示
+        「处理中」，而实际上没有任何任务在跑。
 
         两种收敛方式（阶段 4 起）：
 
@@ -486,9 +548,16 @@ class DocumentService:
 
         只改**中间态**字段，已完成的阶段不回退。
 
-        多进程部署注意：本方法假设「一个 uvicorn 进程」（`CLAUDE.md` 记录的部署形态）。
-        多 worker 下应当由启动最早的那个进程执行，或用 `RECONCILE_ON_STARTUP=0` 关闭。
+        多副本部署（Redis 协作层启用时）的两道保护：
+        1. **共享注册表**：本方法跳过「注册表里仍有活跃心跳」的文档——别的实例
+           正在处理的文档绝不会被本实例误标 FAILED（这是旧实现的多副本 bug）；
+        2. **分布式锁**：只有抢到锁的那个实例执行本扫描，避免多实例同时收敛。
+        Redis 不可用时两道都退回单进程语义（行为与旧实现一致）。
         """
+        if not cache.acquire_once_lock("reconcile", ttl_seconds=300):
+            _logger.info("启动恢复：另一实例正在执行收敛扫描，本实例跳过")
+            return {"scanned": 0, "recovered": 0, "resumed": 0, "skipped": "lock"}
+
         rows = sql_db._query(
             "SELECT doc_id, course_id, parse_status, extract_status, graph_status "
             "FROM t_document "
@@ -496,12 +565,13 @@ class DocumentService:
             "   OR graph_status = 'BUILDING'"
         ) or []
 
+        active = _registry.active_ids()
         recovered = 0
         resumed = 0
         for row in rows:
             did = int(row["doc_id"])
-            # 理论上启动时注册表为空；这里防御「热重载 / 同一进程内重复调用」的场景
-            if did in _running_docs:
+            # 正在处理（本进程 / Redis 模式下其他进程）的文档绝不能动
+            if did in active:
                 continue
 
             doc = sql_db.get_document(did) or {}
@@ -509,7 +579,7 @@ class DocumentService:
             artifacts = task_state.available(did, sha) if settings.RESUME_ON_STARTUP else []
             if artifacts:
                 try:
-                    if DocumentService._schedule_processing(did, resume=True):
+                    if DocumentService._schedule_from_sync(did, resume=True):
                         resumed += 1
                         _logger.warning(
                             "启动续跑：doc_id=%s 复用中间产物 %s，从断点继续", did, artifacts)
@@ -597,7 +667,7 @@ class DocumentService:
         if background:
             # 异步模式：落库后立即返回，与批量上传共用同一条后台任务入口
             # （并发上限、状态写入、异常兜底都在 _run_document_task 里）。
-            if not DocumentService._schedule_processing(doc_id):
+            if not await DocumentService._schedule_processing(doc_id):
                 return {"ok": False, "code": 4009, "message": "该文档正在处理中，请勿重复提交"}
             payload = DocumentService._success_payload(
                 sql_db.get_document(doc_id), status="processing")
@@ -605,14 +675,14 @@ class DocumentService:
             return {"ok": True, "code": 0, "message": "已接收，正在后台处理", "data": payload}
 
         # 同步处理（与批量共用同一套状态写入，图谱完成才返回成功）
-        if doc_id in _running_docs:
+        if doc_id in _registry.active_ids():
             return {"ok": False, "code": 4009, "message": "该文档正在处理中，请勿重复提交"}
-        _running_docs.add(doc_id)
+        _registry.add(doc_id)
         try:
             async with _get_semaphore():
                 return await DocumentService._process_document(doc_id)
         finally:
-            _running_docs.discard(doc_id)
+            _registry.discard(doc_id)
 
     # ---------- 批量上传（快速落库 + 后台限流处理） ----------
 
@@ -696,7 +766,7 @@ class DocumentService:
 
             doc_id = persisted["document_id"]
             batch_hashes[digest] = doc_id
-            scheduled = DocumentService._schedule_processing(doc_id)
+            scheduled = await DocumentService._schedule_processing(doc_id)
             if not scheduled:
                 sql_db.update_document(doc_id, graph_status="FAILED",
                                        error_message="文档已在处理队列中")
@@ -742,9 +812,9 @@ class DocumentService:
                 and (doc.get("graph_status") or "") == "COMPLETED"):
             return {"ok": False, "code": 4000,
                     "message": "该文档已处理完成，无需重试"}
-        # 只认进程内的任务注册表：DB 里的 PARSING/EXTRACTING 可能是上次进程
-        # 崩溃/重启留下的陈旧状态，那种情况恰恰需要允许重试。
-        if doc_id in _running_docs:
+        # 只认任务注册表（Redis 模式下跨进程共享）：DB 里的 PARSING/EXTRACTING
+        # 可能是上次进程崩溃/重启留下的陈旧状态，那种情况恰恰需要允许重试。
+        if doc_id in _registry.active_ids():
             return {"ok": False, "code": 4009,
                     "message": "该文档正在处理中，请稍后再试"}
 
@@ -755,7 +825,7 @@ class DocumentService:
 
         # 失败/中断的处理可能已经写入部分节点或旧向量：只清当前文档作用域
         try:
-            db.delete_document_graph(course_id, doc_id)
+            await asyncio.to_thread(db.delete_document_graph, course_id, doc_id)
         except Exception as e:
             return {"ok": False, "code": 5002,
                     "message": f"清理旧图谱失败，无法重试: {str(e)}"}
@@ -785,7 +855,7 @@ class DocumentService:
             sql_db.delete_document_task(doc_id)
         except Exception:  # noqa: BLE001
             _logger.warning("重试前清理任务行失败 doc_id=%s", doc_id, exc_info=True)
-        if not DocumentService._schedule_processing(doc_id):
+        if not await DocumentService._schedule_processing(doc_id):
             sql_db.update_document(doc_id, graph_status="FAILED",
                                    error_message="文档已在处理队列中")
             return {"ok": False, "code": 4009, "message": "该文档正在处理中，请稍后再试"}
@@ -906,8 +976,8 @@ class DocumentService:
 
         # 正在后台处理时拒绝删除：删除先删图、后台任务随后继续入图，节点会写进
         # 已不存在的 (course_id, document_id)，且文档行消失后再无接口能清理它们。
-        # 只认进程内任务注册表——上次进程崩溃留下的 EXTRACTING 不在其中，仍允许删除。
-        if int(doc_id) in _running_docs:
+        # 只认任务注册表（Redis 模式下跨进程共享）——失联心跳的陈旧条目不在其中，仍允许删除。
+        if int(doc_id) in _registry.active_ids():
             return {"ok": False, "code": 4009,
                     "message": "文档正在处理中，请等待处理完成后再删除"}
 

@@ -7,6 +7,8 @@
 - 头像 GET 不鉴权：<img src> 无法携带 Authorization 头，且头像本身是要展示在
   成员列表里的公开信息（服务端生成文件名、白名单扩展名、限 2MB、替换即删旧文件）。
 """
+import asyncio
+
 from fastapi import APIRouter, Depends, UploadFile, File
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -20,14 +22,14 @@ router = APIRouter(prefix="/api/v1/profile", tags=["个人中心"])
 
 
 @router.get("")
-async def get_profile(current_user: dict = Depends(get_current_user)):
+def get_profile(current_user: dict = Depends(get_current_user)):
     """获取当前登录用户的资料（身份 + 个人资料，未填写的字段为 null）"""
     result = ProfileService.get_profile(current_user["user_id"])
     return success(result["data"]) if result["ok"] else error(result["code"], result["message"])
 
 
 @router.put("")
-async def update_profile(body: ProfileUpdate, current_user: dict = Depends(get_current_user)):
+def update_profile(body: ProfileUpdate, current_user: dict = Depends(get_current_user)):
     """更新当前登录用户的资料（仅本人；按角色白名单过滤字段）。
 
     用 exclude_unset=True 区分「未提交该字段」与「显式传 null/空串」：
@@ -46,19 +48,21 @@ async def upload_avatar(file: UploadFile = File(..., description="头像图片�
     if getattr(file, "size", None) is not None and file.size > settings.MAX_AVATAR_SIZE:
         return error(1002, f"头像大小超限，最大 {settings.MAX_AVATAR_SIZE // 1024 // 1024}MB")
     content = await file.read()
-    result = ProfileService.save_avatar(current_user["user_id"], content, file.filename or "")
+    # 头像落盘是同步文件 IO，移出事件循环
+    result = await asyncio.to_thread(
+        ProfileService.save_avatar, current_user["user_id"], content, file.filename or "")
     return success(result["data"]) if result["ok"] else error(result["code"], result["message"])
 
 
 @router.delete("/avatar")
-async def delete_avatar(current_user: dict = Depends(get_current_user)):
+def delete_avatar(current_user: dict = Depends(get_current_user)):
     """删除当前用户的头像（清空库中指针并移除磁盘文件）"""
     result = ProfileService.delete_avatar(current_user["user_id"])
     return success(result["data"]) if result["ok"] else error(result["code"], result["message"])
 
 
 @router.get("/avatar/{user_id}")
-async def get_avatar(user_id: int):
+def get_avatar(user_id: int):
     """读取头像图片（公开；无头像返回 404，前端回退为姓名首字母色块）"""
     path = ProfileService.avatar_path(user_id)
     if not path:

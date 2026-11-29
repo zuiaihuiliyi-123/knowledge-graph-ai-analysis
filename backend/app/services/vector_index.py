@@ -16,7 +16,11 @@
 **缓存纪律**
 - 键 = `(kind, course_id, document_id)`，进程内缓存，避免每次检索重读库、重建矩阵；
 - **TTL 兜底**（`VECTOR_CACHE_TTL`，默认 60s）：多进程部署下写入方的 `invalidate()` 只作用于
-  本进程，其他 worker 靠 TTL 收敛——这是**有意取舍**，不为小规模向量引入版本表；
+  本进程，其他 worker 靠 TTL 收敛；
+- **Redis 版本失效**（`CACHE_BACKEND=redis` 时）：`invalidate()` 对每个
+  `(kind, course_id)` 的版本键 INCR（全局 flush 再 INCR 全局键），检索方每次 `_load`
+  用一次 GET 比对版本号——版本变了**立即**重建本地缓存，不再等 TTL。
+  Redis 宕机自动退回上面的 TTL 收敛（见 core/cache.py 的降级纪律）；
 - 写侧（`embedding.build_index` / `kp_labeler.ensure_question_vectors`）写完后调 `invalidate()`，
   同进程立即生效。
 
@@ -29,6 +33,7 @@ import threading
 import time
 from collections import Counter
 
+from ..core import cache as _cache
 from ..core.config import settings
 from ..core.sql_database import _blob_to_vec, sql_db
 
@@ -48,6 +53,51 @@ MAX_SIM_VECTORS = int(os.getenv("VECTOR_MAX_SIM_VECTORS", "50000"))
 _KP = "kp"
 _QUESTION = "question"
 
+_VER_GLOBAL = "vi:ver:all"
+
+
+def _ver_key(kind: str, course_id) -> str:
+    return f"vi:ver:{kind}:{course_id}"
+
+
+def _read_versions(kind: str, course_id):
+    """读取（全局版本, 作用域版本）；Redis 不可用时返回 None（退回 TTL 判定）。
+
+    键缺失按 0 处理（INCR 会从无键直接产生 1，语义一致）。
+    """
+    r = _cache.get_redis()
+    if r is None:
+        return None
+    try:
+        gver, ver = r.mget(_VER_GLOBAL, _ver_key(kind, course_id))
+        return int(gver or 0), int(ver or 0)
+    except Exception:  # noqa: BLE001 - Redis 抖动时退回 TTL，不影响检索正确性
+        return None
+
+
+def _bump_versions(pairs) -> None:
+    """对一组 (kind, course_id) 版本键 INCR；pairs 含 kind/course_id=None 时代表全局 flush。
+
+    Redis 不可用时静默跳过——本地缓存已经清了，其他进程继续靠 TTL 收敛。
+    """
+    r = _cache.get_redis()
+    if r is None:
+        return
+    global_flush = any(kind is None or cid is None for kind, cid in pairs)
+    keys = {_ver_key(kind, cid) for kind, cid in pairs
+            if kind is not None and cid is not None}
+    if global_flush:
+        keys.add(_VER_GLOBAL)
+    if not keys:
+        return
+    try:
+        pipe = r.pipeline()
+        for k in keys:
+            pipe.incr(k)
+        pipe.execute()
+    except Exception:  # noqa: BLE001 - 失效通知失败只影响其他进程的收敛速度
+        pass
+
 
 def cosine_pairs(q_vec, ids, vecs) -> list:
     """批量余弦相似度 → `[(id, cosine)]`，**与入参顺序一致**。
@@ -60,8 +110,14 @@ def cosine_pairs(q_vec, ids, vecs) -> list:
     if not q_vec or not ids:
         return []
     if _HAS_NUMPY and not FORCE_BRUTE:
-        mat = _np.asarray(vecs, dtype=_np.float32)
-        q = _np.asarray(q_vec, dtype=_np.float32)
+        # ragged（行宽不一致）等输入会让 np.asarray 直接抛 ValueError，
+        # 必须在这里接住并回落纯 Python——docstring 承诺「不抛异常」，
+        # 此前异常发生在维度检查之前，防御分支永远到不了（缺陷 D1）。
+        try:
+            mat = _np.asarray(vecs, dtype=_np.float32)
+            q = _np.asarray(q_vec, dtype=_np.float32)
+        except (ValueError, TypeError):
+            return _cosine_pairs_py(q_vec, ids, vecs)
         # 维度不一致 / 非二维输入（历史脏数据、注入的假向量）→ 回到纯 Python，保证不抛异常
         if mat.ndim == 2 and mat.shape[0] == len(ids) and mat.shape[1] == q.shape[0]:
             nq = float(_np.linalg.norm(q))
@@ -99,16 +155,24 @@ class VectorIndex:
     def stats(self) -> dict:
         with self._lock:
             return {"backend": self.backend, "cached": len(self._cache),
-                    "hits": self._hits, "misses": self._misses, "ttl": CACHE_TTL}
+                    "hits": self._hits, "misses": self._misses, "ttl": CACHE_TTL,
+                    # redis = 版本失效即时生效；ttl = 进程内缓存靠 TTL 收敛
+                    "invalidation": "redis" if _cache.get_redis() is not None else "ttl"}
 
     def invalidate(self, kind=None, course_id=None) -> int:
-        """失效缓存（写侧在数据变更后调用）。可按 kind / course_id 收窄，返回清掉的条数。"""
+        """失效缓存（写侧在数据变更后调用）。可按 kind / course_id 收窄，返回清掉的条数。
+
+        Redis 可用时同时对版本键 INCR——即使本进程没有对应缓存条目也必须通知，
+        因为其他进程可能正持有这些数据。
+        """
         with self._lock:
             keys = [k for k in self._cache
                     if (kind is None or k[0] == kind) and (course_id is None or k[1] == course_id)]
             for k in keys:
                 self._cache.pop(k, None)
-            return len(keys)
+        pairs = {(k[0], k[1]) for k in keys} or {(kind, course_id)}
+        _bump_versions(pairs)
+        return len(keys)
 
     def kp_search(self, course_id, document_id, q_vec, top_k: int = 10) -> list:
         """知识点向量检索，返回 `[(kp_id, cosine)]` 按余弦降序。`document_id=None` 为课程级。"""
@@ -185,10 +249,18 @@ class VectorIndex:
             key = (kind, course_id, document_id)
             now = time.monotonic()
             ent = self._cache.get(key)
-            # CACHE_TTL > 0 才用缓存；TTL=0 表示「不缓存」（每次重载，便于对照与调试）
-            if ent is not None and CACHE_TTL > 0 and now - ent["loaded_at"] < CACHE_TTL:
-                self._hits += 1
-                return ent["ids"], (ent["mat"] if "mat" in ent else ent["vecs"])
+            # Redis 版本模式：版本一致即新鲜，不等 TTL；版本在**读库之前**捕获，
+            # 若加载期间发生失效（版本被 INCR），下次比对会立即发现不一致而重载——
+            # 宁可多加载一次，也不能把旧数据标成新版本。
+            versions = _read_versions(kind, course_id)
+            if ent is not None:
+                if versions is not None:
+                    if ent.get("versions") == versions:
+                        self._hits += 1
+                        return ent["ids"], (ent["mat"] if "mat" in ent else ent["vecs"])
+                elif CACHE_TTL > 0 and now - ent["loaded_at"] < CACHE_TTL:
+                    self._hits += 1
+                    return ent["ids"], (ent["mat"] if "mat" in ent else ent["vecs"])
             self._misses += 1
 
             # 只取当前 embedding 模型生成的行：换模型后旧行的维度/语义空间都不同，
@@ -227,6 +299,8 @@ class VectorIndex:
                     norms[norms == 0] = 1.0
                     container = mat / norms
                 ent = {"ids": ids, "mat": container, "loaded_at": now}
+            if versions is not None:
+                ent["versions"] = versions
             self._cache[key] = ent
             return ids, container
 

@@ -1,29 +1,75 @@
-"""SQLite 建表后的幂等迁移与回填。"""
+"""建表后的幂等迁移与回填（SQLite / MySQL 双后端）。
+
+SQLite 专属的「重建表」类迁移（改 CHECK 约束）只服务旧 SQLite 库；
+MySQL 后端的建表 DDL 已是最终形态（含全部 CHECK），这些迁移直接跳过。
+"""
 
 import json
 import sqlite3
 from ..core.codes import gen_join_code
+from . import dialect
 from .schema import (_SCHEMA_SQL, _T_QUESTION_DDL)
 from .connection import _vec_to_blob
 
 class MigrationMixin:
     """建表后的幂等迁移、回填与表重建。"""
 
+    # ---------- 方言无关的基础设施 ----------
+
+    @staticmethod
+    def _table_columns(conn, table: str) -> set:
+        """返回表的列名集合（SQLite 用 PRAGMA，MySQL 用 information_schema）。"""
+        if dialect.is_mysql():
+            rows = conn.execute(
+                "SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+                (table,),
+            ).fetchall()
+        else:
+            rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        return {row["name"] for row in rows}
+
+    @staticmethod
+    def _create_index_if_missing(conn, stmt: str):
+        """幂等建索引：SQLite 原生支持 IF NOT EXISTS；MySQL 先查 information_schema。"""
+        if not dialect.is_mysql():
+            conn.execute(stmt)
+            return
+        import re
+        m = re.search(r"INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+ON\s+(\w+)",
+                      stmt, re.IGNORECASE)
+        if m:
+            exists = conn.execute(
+                "SELECT 1 FROM information_schema.STATISTICS "
+                "WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME = %s AND TABLE_NAME = %s "
+                "LIMIT 1",
+                (m.group(1), m.group(2)),
+            ).fetchone()
+            if exists:
+                return
+        conn.execute(stmt)      # 经适配器 translate_dml（剥掉 IF NOT EXISTS）
+
 
     def init_tables(self):
         """初始化表结构（幂等，可重复调用）"""
+        stmts = dialect.mysql_schema_statements() if dialect.is_mysql() else _SCHEMA_SQL
         with self._connect() as conn:
-            for stmt in _SCHEMA_SQL:
-                conn.execute(stmt)
+            for stmt in stmts:
+                if dialect.is_mysql() and "CREATE" in stmt.upper() and "INDEX" in stmt.upper() \
+                        and "TABLE" not in stmt.upper():
+                    self._create_index_if_missing(conn, stmt)
+                else:
+                    conn.execute(stmt)
             conn.commit()
         self._migrate()
         # Scope B 题型扩展：t_question 的 q_type CHECK 需重建表（SQLite 不能改 CHECK）。
         # 该步骤要用「关闭外键的独立连接」执行，故放在 _migrate（共用连接）之外。
+        # MySQL 后端：CHECK 在 8.0.16+ 可直接改且新库 DDL 已是最终形态，跳过重建。
         self._migrate_question_types()
         # 管理员端：t_user.role 的 CHECK 需加入 'admin'，同样是「重建表」类迁移。
         self._migrate_admin_role()
         # 阶段 G：最后切 journal_mode —— 此时库文件已存在且非空（空文件无法设 WAL），
-        # 且上面所有迁移写事务都已结束，最容易一次成功。
+        # 且上面所有迁移写事务都已结束，最容易一次成功。MySQL 后端返回 n/a。
         self.journal_state = self._apply_journal_mode()
 
 
@@ -44,8 +90,7 @@ class MigrationMixin:
         )
         with self._connect() as conn:
             for table, fk in doc_scoped_tables:
-                columns = {row["name"] for row in
-                           conn.execute(f"PRAGMA table_info({table})").fetchall()}
+                columns = self._table_columns(conn, table)
                 if "document_id" not in columns:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN document_id INTEGER")
                 conn.execute(
@@ -55,12 +100,10 @@ class MigrationMixin:
                 )
             # 知识点名快照：重新抽取知识点会整体更换 kp_id，只有 kp_id 的掌握记录
             # 在新图谱里全部变成孤儿（已掌握数瞬间归零）。补一列名字用于按同名回挂。
-            lr_columns = {row["name"] for row in
-                          conn.execute("PRAGMA table_info(t_learning_record)").fetchall()}
+            lr_columns = self._table_columns(conn, "t_learning_record")
             if "kp_name" not in lr_columns:
                 conn.execute("ALTER TABLE t_learning_record ADD COLUMN kp_name TEXT")
-            fav_columns = {row["name"] for row in
-                           conn.execute("PRAGMA table_info(t_student_favorite)").fetchall()}
+            fav_columns = self._table_columns(conn, "t_student_favorite")
             if "kp_name" not in fav_columns:
                 conn.execute("ALTER TABLE t_student_favorite ADD COLUMN kp_name TEXT")
             # 向量取数一律按 (course_id, document_id) 过滤，但 t_kp_embedding 的主键是
@@ -69,7 +112,8 @@ class MigrationMixin:
             # 48 行全是待反序列化的向量文本）。补一个作用域索引消除这部分扫描。
             # 必须建在 _migrate 而非 _SCHEMA_SQL：旧库的 document_id 列由上面这个循环
             # ALTER 补齐，而 _SCHEMA_SQL 先于 _migrate 执行，索引会因列不存在而报错。
-            conn.execute(
+            self._create_index_if_missing(
+                conn,
                 "CREATE INDEX IF NOT EXISTS idx_kp_emb_scope "
                 "ON t_kp_embedding(course_id, document_id)"
             )
@@ -85,7 +129,7 @@ class MigrationMixin:
                 "CREATE INDEX IF NOT EXISTS idx_ans_course_doc "
                 "ON t_answer_record(course_id, document_id)",
             ):
-                conn.execute(stmt)
+                self._create_index_if_missing(conn, stmt)
             self._migrate_question_bank(conn)
             self._migrate_question_kp(conn)
             self._migrate_embeddings_blob(conn)
@@ -111,8 +155,7 @@ class MigrationMixin:
           - 其余（失败 / 进行中 / 未处理）保持 PENDING，由前端统一按失败/待处理展示
         只回填 COMPLETED，重复执行无副作用；绝不重置已经写入的新状态。
         """
-        cols = {row["name"] for row in
-                conn.execute("PRAGMA table_info(t_document)").fetchall()}
+        cols = self._table_columns(conn, "t_document")
         if "graph_status" not in cols:
             conn.execute(
                 "ALTER TABLE t_document ADD COLUMN graph_status TEXT NOT NULL DEFAULT 'PENDING'"
@@ -136,8 +179,7 @@ class MigrationMixin:
 
         SQLite 的 ADD COLUMN 不允许带 CHECK / UNIQUE，两列均为可空 TEXT，由应用层负责写入。
         """
-        cols = {row["name"] for row in
-                conn.execute("PRAGMA table_info(t_document)").fetchall()}
+        cols = self._table_columns(conn, "t_document")
         for name in ("extract_started_at", "extract_finished_at"):
             if name not in cols:
                 conn.execute(f"ALTER TABLE t_document ADD COLUMN {name} TEXT")
@@ -169,12 +211,13 @@ class MigrationMixin:
 
         历史课程不猜测学生成员关系：学生需通过加课码 / 邀请 / 申请重新加入。
         """
-        cols = {row["name"] for row in conn.execute("PRAGMA table_info(t_course)").fetchall()}
+        cols = self._table_columns(conn, "t_course")
         for name, decl in self._COURSE_NEW_COLUMNS:
             if name not in cols:
                 conn.execute(f"ALTER TABLE t_course ADD COLUMN {name} {decl}")
 
-        conn.execute(
+        self._create_index_if_missing(
+            conn,
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_course_join_code ON t_course(join_code)"
         )
 
@@ -235,15 +278,14 @@ class MigrationMixin:
         grade_status 没有 CHECK（新库由 _SCHEMA_SQL 建出带 CHECK 的列），
         取值合法性由应用层 ANSWER_GRADE_STATUS 白名单兜底。
         """
-        cols = {row["name"] for row in
-                conn.execute("PRAGMA table_info(t_answer_record)").fetchall()}
+        cols = self._table_columns(conn, "t_answer_record")
         for name, decl in self._ANSWER_NEW_COLUMNS:
             if name not in cols:
                 conn.execute(f"ALTER TABLE t_answer_record ADD COLUMN {name} {decl}")
 
         # Scope D：t_question 的导入批次/暂存状态列（先于 _migrate_question_types 执行，
         # 这样重建表时能把这些列一起拷过去，见下面的动态列清单）
-        qcols = {row["name"] for row in conn.execute("PRAGMA table_info(t_question)").fetchall()}
+        qcols = self._table_columns(conn, "t_question")
         for name, decl in self._QUESTION_NEW_COLUMNS:
             if name not in qcols:
                 conn.execute(f"ALTER TABLE t_question ADD COLUMN {name} {decl}")
@@ -295,8 +337,7 @@ class MigrationMixin:
         """
         total = 0
         for table in self._BLOB_KEY_COLUMNS:
-            cols = {row["name"] for row in
-                    conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            cols = self._table_columns(conn, table)
             for name, decl in self._EMB_NEW_COLUMNS:
                 if name not in cols:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
@@ -316,8 +357,7 @@ class MigrationMixin:
         在下次问答/标注时按当前模型懒重建。只加列，不猜值。
         """
         for table in self._BLOB_KEY_COLUMNS:
-            cols = {row["name"] for row in
-                    conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            cols = self._table_columns(conn, table)
             if "model" not in cols:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN model TEXT")
 
@@ -379,6 +419,8 @@ class MigrationMixin:
 
         返回 True = 本次执行了重建；False = 已是最新（幂等跳过）。
         """
+        if dialect.is_mysql():
+            return False                     # MySQL 新库 CHECK 已是最终形态，无需重建
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 't_question'"
@@ -473,7 +515,7 @@ class MigrationMixin:
 
         用 PRAGMA table_info 守卫而非 ALTER ... IF NOT EXISTS：SQLite 没有后者。
         """
-        cols = {row["name"] for row in conn.execute("PRAGMA table_info(t_user)").fetchall()}
+        cols = self._table_columns(conn, "t_user")
         if "must_change_password" not in cols:
             conn.execute(
                 "ALTER TABLE t_user ADD COLUMN must_change_password "
@@ -501,6 +543,8 @@ class MigrationMixin:
 
         返回 True = 本次执行了重建；False = 已是最新（幂等跳过）。
         """
+        if dialect.is_mysql():
+            return False                     # MySQL 新库 CHECK 已是最终形态，无需重建
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 't_user'"
@@ -606,7 +650,7 @@ class MigrationMixin:
         COURSE_GOVERNANCE_STATUS 白名单兜底（新库同样走这里，故不写进 _SCHEMA_SQL，
         以免出现「新建库」与「迁移库」两套表结构）。
         """
-        cols = {row["name"] for row in conn.execute("PRAGMA table_info(t_course)").fetchall()}
+        cols = self._table_columns(conn, "t_course")
         for name, decl in self._ADMIN_COURSE_COLUMNS:
             if name not in cols:
                 conn.execute(f"ALTER TABLE t_course ADD COLUMN {name} {decl}")

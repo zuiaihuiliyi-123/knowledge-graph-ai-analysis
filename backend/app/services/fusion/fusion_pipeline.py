@@ -7,6 +7,7 @@
 Dry Run 与正式执行走的是**同一条代码路径**，唯一差别是最后写不写库 ——
 这样"预览里看到的"和"真正会发生的事"不会出现两套口径。
 """
+import asyncio
 import logging
 import uuid
 
@@ -60,7 +61,9 @@ async def scan(course_id: int, document_id, persist: bool = False, use_llm: bool
         return err
 
     try:
-        graph = KnowledgeGraphManager.get_raw_graph_v1(course_id, document_id, limit=GRAPH_LIMIT)
+        # Neo4j 同步驱动查询：scan 跑在 async 端点里，必须移出事件循环
+        graph = await asyncio.to_thread(
+            KnowledgeGraphManager.get_raw_graph_v1, course_id, document_id, limit=GRAPH_LIMIT)
     except Exception as e:  # noqa: BLE001
         # 图库不可用必须**明确报错**，不能返回 0 候选让管理员以为"文档很干净"
         return _fail(5002, f"读取知识图谱失败（Neo4j 不可用？）: {e}")
@@ -100,7 +103,8 @@ async def scan(course_id: int, document_id, persist: bool = False, use_llm: bool
         decision_source = "RULE"
         reason = "; ".join(detail.get("notes") or []) or None
         if decision is None and band == entity_resolver.BAND_REVIEW:
-            verdict = disambiguator.judge({
+            # LLM 消歧是 openai 同步客户端调用，移出事件循环
+            verdict = await asyncio.to_thread(disambiguator.judge, {
                 "document_id": document_id,
                 "a": _pair_side(a), "b": _pair_side(b),
             })

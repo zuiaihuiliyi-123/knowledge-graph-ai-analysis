@@ -94,6 +94,29 @@ class Settings:
     # 锚定到 backend/ 目录，消除“从哪个目录启动”导致的路径漂移
     SQLITE_DB_PATH: str = _resolve_path(os.getenv("SQLITE_DB_PATH", "./data/app.db"))
 
+    # ---- 关系型数据库后端选择（双后端支持）----
+    # DB_BACKEND=sqlite（默认，行为与历史完全一致）| mysql。
+    # 选 mysql 时需同时配置 MYSQL_* 五项；表结构由 app/db/dialect.py 把
+    # SQLite DDL 自动翻译为 MySQL 方言（ENGINE=InnoDB / utf8mb4），
+    # 存量数据用 scripts/migrate_sqlite_to_mysql.py 一次性搬迁。
+    DB_BACKEND: str = (os.getenv("DB_BACKEND", "sqlite") or "sqlite").strip().lower()
+
+    # MySQL 连接配置（仅 DB_BACKEND=mysql 时生效）
+    MYSQL_HOST: str = os.getenv("MYSQL_HOST", "127.0.0.1")
+    MYSQL_PORT: int = int(os.getenv("MYSQL_PORT", "3306") or 3306)
+    MYSQL_USER: str = os.getenv("MYSQL_USER", "root")
+    # 刻意不内置默认口令（与 NEO4J_PASSWORD 同一纪律）
+    MYSQL_PASSWORD: str = os.getenv("MYSQL_PASSWORD", "")
+    MYSQL_DATABASE: str = os.getenv("MYSQL_DATABASE", "kgqa")
+
+    # ---- Redis 协作层（可选；详见 app/core/cache.py 的说明表）----
+    # 默认 memory/local：不建立任何 Redis 连接，行为与历史完全一致。
+    REDIS_URL: str = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0")
+    # CACHE_BACKEND=redis：vector_index 缓存失效跨进程即时生效（版本键比对）
+    CACHE_BACKEND: str = (os.getenv("CACHE_BACKEND", "memory") or "memory").strip().lower()
+    # TASK_QUEUE=arq：文档处理任务进 ARQ 队列（worker 独立进程：python -m arq app.worker.WorkerSettings）
+    TASK_QUEUE: str = (os.getenv("TASK_QUEUE", "local") or "local").strip().lower()
+
     # ---- 启动前自动备份（数据保障）----
     # 每次启动在 init_tables()（一串幂等迁移，属写操作）之前留一份库快照，
     # 轮转只保留最近 AUTO_BACKUP_KEEP 份。为什么必须有：

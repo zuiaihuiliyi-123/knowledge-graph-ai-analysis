@@ -31,7 +31,8 @@ except Exception:
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BACKEND_DIR)
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E4
+# 02
 
 from app.core import user_state  # noqa: E402
 from app.core.sql_database import sql_db  # noqa: E402

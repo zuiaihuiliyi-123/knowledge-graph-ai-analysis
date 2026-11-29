@@ -41,6 +41,15 @@ python-dotenv==1.0.1
 aiofiles==24.1.0
 PyJWT==2.12.1
 
+# MySQL 后端驱动（仅 DB_BACKEND=mysql 时使用；默认 sqlite 后端不 import 它，
+# 但统一锁定进清单，避免部署 MySQL 时依赖漂移）
+PyMySQL==1.1.1
+
+# Redis 协作层（可选；CACHE_BACKEND=redis / TASK_QUEUE=arq 时启用，默认不建连接）
+# redis-py 供 core/cache.py（版本失效 / 注册表 / 分布式锁），arq 供 app/worker.py 任务队列
+redis==5.2.1
+arq==0.26.3
+
 # 评测报告出图（仅 create_graphy.py 使用，跑后端服务不需要它）
 # 中文标签依赖系统字体：Windows 自带 Microsoft YaHei/SimHei 即可；
 # Linux 需另装 fonts-noto-cjk，否则图中的中文会渲染成方块

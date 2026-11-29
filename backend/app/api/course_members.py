@@ -47,7 +47,7 @@ def _guard_member_action(course_id: int, current_user: dict, target_user_id: int
 
 
 @router.get("/{course_id}/members")
-async def list_members(
+def list_members(
     course_id: int,
     status: str = Query(None, description="pending/approved/rejected/removed，缺省全部"),
     role: str = Query(None, description="teacher/student"),
@@ -65,7 +65,7 @@ async def list_members(
 
 
 @router.get("/{course_id}/members/stats")
-async def member_stats(course_id: int, current_user: dict = Depends(get_current_user)):
+def member_stats(course_id: int, current_user: dict = Depends(get_current_user)):
     """成员统计（总人数/已通过/待审核/已移除/平均进度）——课程卡片的「待审核 N」角标也用它"""
     perm = Permissions.require_course_manage(course_id, current_user)
     if not perm["ok"]:
@@ -75,7 +75,7 @@ async def member_stats(course_id: int, current_user: dict = Depends(get_current_
 
 
 @router.post("/{course_id}/members/{user_id}/approve")
-async def approve_member(course_id: int, user_id: int,
+def approve_member(course_id: int, user_id: int,
                          current_user: dict = Depends(get_current_user)):
     """同意学生加入申请（批准教师加入属于治理操作，仅创建者）"""
     perm = _guard_member_action(course_id, current_user, user_id)
@@ -86,7 +86,7 @@ async def approve_member(course_id: int, user_id: int,
 
 
 @router.post("/{course_id}/members/{user_id}/reject")
-async def reject_member(course_id: int, user_id: int, body: RejectRequest | None = None,
+def reject_member(course_id: int, user_id: int, body: RejectRequest | None = None,
                         current_user: dict = Depends(get_current_user)):
     """拒绝学生加入申请（拒绝教师加入同样仅创建者）"""
     perm = _guard_member_action(course_id, current_user, user_id)
@@ -98,7 +98,7 @@ async def reject_member(course_id: int, user_id: int, body: RejectRequest | None
 
 
 @router.delete("/{course_id}/members/{user_id}")
-async def remove_member(course_id: int, user_id: int,
+def remove_member(course_id: int, user_id: int,
                         confirm: bool = Query(False, description="移除二次确认，须为 true"),
                         current_user: dict = Depends(get_current_user)):
     """移除成员 / 学生自己退出课程。
@@ -124,7 +124,7 @@ async def remove_member(course_id: int, user_id: int,
 # ---------------- 邀请 ----------------
 
 @router.post("/{course_id}/invites")
-async def create_invite(course_id: int, body: InviteCreateRequest | None = None,
+def create_invite(course_id: int, body: InviteCreateRequest | None = None,
                         current_user: dict = Depends(get_current_user)):
     """生成邀请链接（随机 token，可设角色与有效期）。
 
@@ -143,7 +143,7 @@ async def create_invite(course_id: int, body: InviteCreateRequest | None = None,
 
 
 @router.get("/{course_id}/invites")
-async def list_invites(course_id: int, current_user: dict = Depends(get_current_user)):
+def list_invites(course_id: int, current_user: dict = Depends(get_current_user)):
     """邀请列表（含折算过期后的生效状态）"""
     perm = Permissions.require_course_manage(course_id, current_user)
     if not perm["ok"]:
@@ -153,7 +153,7 @@ async def list_invites(course_id: int, current_user: dict = Depends(get_current_
 
 
 @router.delete("/{course_id}/invites/{invite_id}")
-async def revoke_invite(course_id: int, invite_id: int,
+def revoke_invite(course_id: int, invite_id: int,
                         current_user: dict = Depends(get_current_user)):
     """撤销邀请链接（撤销后立即失效）。
 

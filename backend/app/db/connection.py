@@ -1,4 +1,8 @@
-"""SQLite 连接、pragma、备份与基础查询。"""
+"""SQLite / MySQL 连接、pragma、备份与基础查询。
+
+双后端：`settings.DB_BACKEND=mysql` 时 `_connect()` 返回 MySQL 适配器
+（SQL 经 dialect.translate_dml 翻译后执行），SQLite 路径保持原生不变。
+"""
 
 import array
 import logging
@@ -6,6 +10,7 @@ import os
 import sqlite3
 from datetime import datetime
 from ..core.config import settings
+from . import dialect
 
 _logger = logging.getLogger(__name__)
 
@@ -40,20 +45,84 @@ def _now() -> str:
     """返回当前本地时间字符串（MySQL DATETIME 兼容格式）"""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+
+class _MySQLConnectionAdapter:
+    """把 PyMySQL 连接包装成与 sqlite3.Connection 一致的最小接口。
+
+    对齐点（repositories 的全部用法）：
+    - `execute(sql, params)` / `executemany(sql, rows)`：SQL 先经 `dialect.translate_dml`
+      翻译（占位符 ? → %s、UPSERT 语法等），返回 DictCursor（fetchone/fetchall 返回 dict，
+      与 sqlite3.Row 的 `row["col"]` / `dict(row)` 用法兼容；`lastrowid` / `rowcount` 同名）；
+    - `commit()` / `rollback()` / `close()` 同名；
+    - `with conn:` 语义对齐 sqlite3：正常退出 commit、异常 rollback，随后关闭连接。
+    """
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql: str, params: tuple = ()):
+        cur = self._conn.cursor()
+        cur.execute(dialect.translate_dml(sql), params)
+        return cur
+
+    def executemany(self, sql: str, rows):
+        cur = self._conn.cursor()
+        cur.executemany(dialect.translate_dml(sql), rows)
+        return cur
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type is None:
+                self._conn.commit()
+            else:
+                self._conn.rollback()
+        finally:
+            self._conn.close()
+        return False
+
 class ConnectionMixin:
     """连接、pragma、备份与基础查询（原 SQLDatabase 的基础设施部分）。"""
 
 
     def __init__(self, db_path: str = None):
         # 默认仍取 settings.SQLITE_DB_PATH；显式传参便于测试/脚本注入临时库。
+        # MySQL 后端下 db_path 无意义（连接参数走 settings.MYSQL_*），不建目录。
         self.db_path = db_path or settings.SQLITE_DB_PATH
+        if dialect.is_mysql():
+            return
         # 确保数据库文件所在目录存在
         parent = os.path.dirname(os.path.abspath(self.db_path))
         os.makedirs(parent, exist_ok=True)
 
 
-    def _connect(self) -> sqlite3.Connection:
-        """新建连接：外键约束 + 行字典工厂 + 阶段 G 的 `busy_timeout`"""
+    def _connect(self):
+        """新建连接：SQLite 走外键 pragma + busy_timeout；MySQL 走适配器（含 SQL 翻译）。"""
+        if dialect.is_mysql():
+            import pymysql
+            from pymysql.cursors import DictCursor
+            conn = pymysql.connect(
+                host=settings.MYSQL_HOST,
+                port=settings.MYSQL_PORT,
+                user=settings.MYSQL_USER,
+                password=settings.MYSQL_PASSWORD,
+                database=settings.MYSQL_DATABASE,
+                charset="utf8mb4",
+                autocommit=False,
+                cursorclass=DictCursor,
+            )
+            return _MySQLConnectionAdapter(conn)
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -67,7 +136,10 @@ class ConnectionMixin:
     def ping(self) -> bool:
         """轻量连通性检查（健康检查用，不依赖任何业务表）。"""
         with self._connect() as conn:
-            return conn.execute("SELECT 1").fetchone()[0] == 1
+            row = conn.execute("SELECT 1 AS ok").fetchone()
+            # sqlite3.Row 支持下标与键两种访问；MySQL DictCursor 返回 dict
+            value = row["ok"] if isinstance(row, dict) else row[0]
+            return value == 1
 
 
     def _apply_journal_mode(self) -> dict:
@@ -79,7 +151,10 @@ class ConnectionMixin:
         - **失败不抛异常**：某些文件系统（网络盘）不支持 WAL，或并发下正有写事务。
           退回 rollback journal 只是并发能力差一些，**不影响正确性**，
           故记录状态后继续 —— 但状态会被保留（`pragma_status()`），不静默丢弃。
+        - MySQL 后端无此概念（InnoDB 的事务日志由服务端管理），直接返回 n/a。
         """
+        if dialect.is_mysql():
+            return {"requested": None, "actual": "n/a (mysql)", "error": None}
         state = {"requested": JOURNAL_MODE, "actual": None, "error": None}
         if not JOURNAL_MODE:
             return state
@@ -176,8 +251,12 @@ class ConnectionMixin:
         3. 复用 `backup_to()` 的官方 backup API，不裸拷 `.db`：WAL 下裸拷会静默少数据。
 
         返回 `backup_to()` 的事实字典，便于启动日志/自检核对（bytes/tables/rows）。
+        MySQL 后端：文件级快照不适用（用 mysqldump / binlog / 云 RDS 快照），跳过并说明。
         """
         if not getattr(settings, "AUTO_BACKUP", True):
+            return None
+        if dialect.is_mysql():
+            _logger.info("MySQL 后端跳过文件级自动备份（请使用 mysqldump / RDS 快照）")
             return None
         keep = settings.AUTO_BACKUP_KEEP if keep is None else keep
         try:

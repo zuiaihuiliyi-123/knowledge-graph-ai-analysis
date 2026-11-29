@@ -60,7 +60,7 @@ class RecommendRequest(BaseModel):
 
 
 @router.get("/questions")
-async def practice_questions(
+def practice_questions(
     course_id: str = Query(..., description="课程 ID"),
     document_id: str = Query(None, description="文档 ID（可选；含课程通用题）"),
     kp_id: str = Query(None, description="指定知识点出题（可选，配合学习路径推荐）"),
@@ -82,7 +82,7 @@ async def practice_questions(
 
 
 @router.post("/recommend")
-async def recommend_questions(body: RecommendRequest,
+def recommend_questions(body: RecommendRequest,
                               current_user: dict = Depends(get_current_user)):
     """智能推荐出题：按学情（掌握度/遗忘/难度适配/错题…）选卷。
 
@@ -102,7 +102,7 @@ async def recommend_questions(body: RecommendRequest,
 
 
 @router.post("/submit")
-async def submit_answer(body: SubmitRequest, current_user: dict = Depends(get_current_user)):
+def submit_answer(body: SubmitRequest, current_user: dict = Depends(get_current_user)):
     """提交作答：自动判分并落库，返回正确答案与解析
 
     `/submit` 是**唯一会下发标准答案**的练习接口，因此必须按题目所属课程校验成员关系：
@@ -114,7 +114,7 @@ async def submit_answer(body: SubmitRequest, current_user: dict = Depends(get_cu
 
 
 @router.get("/records")
-async def answer_records(
+def answer_records(
     course_id: str = Query(None, description="课程 ID（可选）"),
     document_id: str = Query(None, description="文档 ID（可选）"),
     only_wrong: bool = Query(False, description="仅返回答错的记录"),
@@ -136,7 +136,7 @@ async def answer_records(
 
 
 @router.get("/wrong-book")
-async def wrong_book(course_id: str = Query(..., description="课程 ID"),
+def wrong_book(course_id: str = Query(..., description="课程 ID"),
                      document_id: str = Query(None, description="文档 ID（可选）"),
                      current_user: dict = Depends(get_current_user)):
     """错题本：按题取最近一次答错，附关联知识点名称"""
@@ -152,7 +152,7 @@ async def wrong_book(course_id: str = Query(..., description="课程 ID"),
 
 
 @router.get("/stats")
-async def practice_stats(course_id: str = Query(..., description="课程 ID"),
+def practice_stats(course_id: str = Query(..., description="课程 ID"),
                          document_id: str = Query(None, description="文档 ID（可选）"),
                          current_user: dict = Depends(get_current_user)):
     """我的练习统计：累计作答/正确率/错题数/收藏数"""
@@ -168,7 +168,7 @@ async def practice_stats(course_id: str = Query(..., description="课程 ID"),
 
 
 @router.get("/favorites")
-async def list_favorites(course_id: str = Query(..., description="课程 ID"),
+def list_favorites(course_id: str = Query(..., description="课程 ID"),
                          current_user: dict = Depends(get_current_user)):
     """我的题目收藏"""
     cid = _coerce_int(course_id)
@@ -181,7 +181,7 @@ async def list_favorites(course_id: str = Query(..., description="课程 ID"),
 
 
 @router.post("/favorites")
-async def add_favorite(body: QuestionFavoriteRequest,
+def add_favorite(body: QuestionFavoriteRequest,
                        current_user: dict = Depends(get_current_user)):
     """收藏题目（幂等）"""
     cid = _coerce_int(body.course_id)
@@ -196,7 +196,7 @@ async def add_favorite(body: QuestionFavoriteRequest,
 
 
 @router.delete("/favorites/{question_id}")
-async def remove_favorite(question_id: int,
+def remove_favorite(question_id: int,
                           course_id: str = Query(..., description="课程 ID"),
                           current_user: dict = Depends(get_current_user)):
     """取消题目收藏"""

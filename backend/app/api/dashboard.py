@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api/v1/dashboard", tags=["数据总览"])
 
 
 @router.get("/stats")
-async def get_stats(current_user: dict = Depends(get_current_user)):
+def get_stats(current_user: dict = Depends(get_current_user)):
     """数据总览统计（课程/用户/文档/知识点/关系，缺数据返回 0）。
 
     课程中心改造：课程与文档相关统计收敛到「当前用户可访问的课程」，

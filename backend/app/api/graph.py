@@ -89,7 +89,7 @@ def _guard(course_id: str, current_user: dict, manage: bool = False):
 # ---------------- 查询 ----------------
 
 @router.get("/{course_id}")
-async def get_graph(
+def get_graph(
     course_id: str,
     document_id: str = Query(..., description="文档 ID（图谱按文档隔离，必填）"),
     limit: int = Query(500, ge=1, le=2000, description="节点数量上限"),
@@ -115,7 +115,7 @@ async def get_graph(
 # ---------------- 手动编辑：节点 ----------------
 
 @router.post("/{course_id}/nodes")
-async def create_node(course_id: str, body: NodeCreate,
+def create_node(course_id: str, body: NodeCreate,
                       document_id: str = Query(..., description="文档 ID（必填）"),
                       current_user: dict = Depends(require_teacher)):
     """教师手动新增知识点（is_manual=True；仅该课程教师）"""
@@ -133,7 +133,7 @@ async def create_node(course_id: str, body: NodeCreate,
 
 
 @router.put("/{course_id}/nodes/{node_id}")
-async def update_node(course_id: str, node_id: str, body: NodeUpdate,
+def update_node(course_id: str, node_id: str, body: NodeUpdate,
                       document_id: str = Query(..., description="文档 ID（必填）"),
                       current_user: dict = Depends(require_teacher)):
     """教师手动更新知识点（按 kp_id 定位；仅该课程教师）"""
@@ -153,7 +153,7 @@ async def update_node(course_id: str, node_id: str, body: NodeUpdate,
 
 
 @router.delete("/{course_id}/nodes/{node_id}")
-async def delete_node(course_id: str, node_id: str,
+def delete_node(course_id: str, node_id: str,
                       document_id: str = Query(..., description="文档 ID（必填）"),
                       current_user: dict = Depends(require_teacher)):
     """教师手动删除知识点及其关系（按 kp_id 定位；仅该课程教师）"""
@@ -173,7 +173,7 @@ async def delete_node(course_id: str, node_id: str,
 # ---------------- 手动编辑：关系 ----------------
 
 @router.post("/{course_id}/edges")
-async def create_edge(course_id: str, body: EdgeCreate,
+def create_edge(course_id: str, body: EdgeCreate,
                       document_id: str = Query(..., description="文档 ID（必填）"),
                       current_user: dict = Depends(require_teacher)):
     """教师手动新增关系（source/target 为 kp_id；仅该课程教师）"""
@@ -191,7 +191,7 @@ async def create_edge(course_id: str, body: EdgeCreate,
 
 
 @router.delete("/{course_id}/edges/{edge_id}")
-async def delete_edge(course_id: str, edge_id: str,
+def delete_edge(course_id: str, edge_id: str,
                       document_id: str = Query(..., description="文档 ID（必填）"),
                       current_user: dict = Depends(require_teacher)):
     """教师手动删除关系（按 edge_id = elementId(r)；仅该课程教师）"""

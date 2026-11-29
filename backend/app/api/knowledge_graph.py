@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/kg", tags=["知识图谱管理"])
 
 
 @router.get("/all", deprecated=True)
-async def get_all_graphs(current_user: dict = Depends(require_admin)):
+def get_all_graphs(current_user: dict = Depends(require_admin)):
     """[DEPRECATED] 获取所有课程的知识图谱（全局、未按文档隔离；仅管理员）"""
     kg_manager = KnowledgeGraphManager()
     graph_data = kg_manager.get_graph_data()
@@ -26,7 +26,7 @@ async def get_all_graphs(current_user: dict = Depends(require_admin)):
 
 
 @router.get("/stats", deprecated=True)
-async def get_graph_stats(current_user: dict = Depends(require_admin)):
+def get_graph_stats(current_user: dict = Depends(require_admin)):
     """[DEPRECATED] 获取知识图谱统计信息（全局、未按文档隔离；仅管理员）"""
     kg_manager = KnowledgeGraphManager()
     graph_data = kg_manager.get_graph_data()

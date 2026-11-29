@@ -2,3 +2,8 @@
 # 与 requirements.txt 一样精确锁定版本，避免 CI 结果随工具升级漂移。
 -r requirements.txt
 ruff==0.17.2
+# 单元/集成/白盒测试工具（测试套件位于 backend/tests/，见 docs/软件测试报告.md）
+pytest==8.3.4
+coverage==7.6.10
+# fakeredis：缓存层 / 注册表 / 分布式锁的单元测试（替代真实 Redis 服务）
+fakeredis==2.30.3

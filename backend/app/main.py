@@ -1,6 +1,7 @@
 """
 FastAPI 应用入口
 """
+import asyncio
 import logging
 import mimetypes
 import os
@@ -68,16 +69,18 @@ async def lifespan(app: FastAPI):
     # 一旦某次迁移出问题，用这次启动前的快照即可回到上一个可用状态。
     # 备份失败不阻塞启动（见 SQLDatabase.auto_backup 的取舍说明）。
     sql_db.auto_backup()
-    sql_db.init_tables()
-    sql_db.ensure_default_teacher()
-    sql_db.ensure_default_admin()
+    # 建表/迁移与默认账号初始化是同步 SQLite DDL/DML，移出事件循环
+    await asyncio.to_thread(sql_db.init_tables)
+    await asyncio.to_thread(sql_db.ensure_default_teacher)
+    await asyncio.to_thread(sql_db.ensure_default_admin)
 
     # 重启恢复：解析/抽取/建图都在进程内的 asyncio 任务里跑，进程重启后库里会残留
     # PARSING / EXTRACTING / BUILDING —— 没有任务在跑却一直显示「处理中」。这里收敛为
     # FAILED 并写明原因，教师才能看到「重试」。多 worker 部署请设 RECONCILE_ON_STARTUP=0。
     if settings.RECONCILE_ON_STARTUP:
         try:
-            DocumentService.reconcile_interrupted()
+            # 恢复扫描是同步 SQLite/调度操作，且可能排后台任务；移出事件循环
+            await asyncio.to_thread(DocumentService.reconcile_interrupted)
         except Exception:  # noqa: BLE001 - 恢复失败不应阻止服务启动
             _logger.exception("启动恢复失败（不影响启动）")
 
@@ -86,7 +89,8 @@ async def lifespan(app: FastAPI):
     # 批量建图与图谱读取都会慢一个量级，`kp_id` 唯一约束也缺失。
     # 图库不可用时只告警：不能让「没装 Neo4j」阻止整个服务启动（既有降级路径保留）。
     try:
-        if db.init_schema():
+        # Neo4j 同步驱动（建约束/索引是 DDL，可能秒级），移出事件循环
+        if await asyncio.to_thread(db.init_schema):
             _logger.info("Neo4j 约束与索引初始化完成")
         else:
             _logger.warning("Neo4j 不可达，已跳过约束/索引初始化（服务仍可启动，图谱功能会降级）")

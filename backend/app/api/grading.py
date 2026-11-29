@@ -36,7 +36,7 @@ def _wrap(result: dict):
 
 
 @router.get("/pending")
-async def pending_list(
+def pending_list(
     course_id: str = Query(..., description="课程 ID"),
     document_id: str = Query(None, description="文档 ID（可选，含课程通用题）"),
     kp_id: str = Query(None, description="知识点 ID（可选）"),
@@ -61,7 +61,7 @@ async def pending_list(
 
 
 @router.get("/summary")
-async def grading_summary(course_id: str = Query(..., description="课程 ID"),
+def grading_summary(course_id: str = Query(..., description="课程 ID"),
                           current_user: dict = Depends(require_teacher)):
     """批改进度汇总：待批改 / 已批改 / 平均分（教师端角标）"""
     cid = _coerce_int(course_id)
@@ -71,7 +71,7 @@ async def grading_summary(course_id: str = Query(..., description="课程 ID"),
 
 
 @router.post("/batch")
-async def grade_batch(body: BatchGradeRequest,
+def grade_batch(body: BatchGradeRequest,
                       current_user: dict = Depends(require_teacher)):
     """批量批改（同一分数与评语）；跳过无权限/客观题/不存在的记录并逐条报告原因"""
     return _wrap(GradingService.grade_batch(
@@ -80,7 +80,7 @@ async def grade_batch(body: BatchGradeRequest,
 
 
 @router.post("/{record_id}")
-async def grade_one(record_id: int, body: GradeRequest,
+def grade_one(record_id: int, body: GradeRequest,
                     current_user: dict = Depends(require_teacher)):
     """单题批改：0~100 分（>=60 记为答对），可附评语；允许重批（覆盖旧分）"""
     return _wrap(GradingService.grade_one(

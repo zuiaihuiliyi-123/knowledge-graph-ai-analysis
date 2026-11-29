@@ -37,7 +37,7 @@ def _reply(result: dict, message: str = None) -> dict:
 
 
 @router.get("/overview")
-async def fusion_overview(course_id: int, document_id: int,
+def fusion_overview(course_id: int, document_id: int,
                           admin: dict = Depends(require_admin)):
     """统计卡。
 
@@ -49,7 +49,7 @@ async def fusion_overview(course_id: int, document_id: int,
 
 
 @router.get("/graph")
-async def fusion_graph(course_id: int, document_id: int, limit: int = 800,
+def fusion_graph(course_id: int, document_id: int, limit: int = 800,
                        folded: bool = True, admin: dict = Depends(require_admin)):
     """管理员专用的只读图谱。
 
@@ -64,7 +64,7 @@ async def fusion_graph(course_id: int, document_id: int, limit: int = 800,
 
 
 @router.get("/candidates")
-async def list_candidates(course_id: int, document_id: int, decision: str = None,
+def list_candidates(course_id: int, document_id: int, decision: str = None,
                           status: str = None, keyword: str = None,
                           page: int = 1, page_size: int = 20,
                           admin: dict = Depends(require_admin)):
@@ -90,7 +90,7 @@ async def scan_candidates(body: ScanBody, request: Request,
 
 
 @router.post("/candidates/{candidate_id}/review")
-async def review_candidate(candidate_id: int, body: ReviewBody, request: Request,
+def review_candidate(candidate_id: int, body: ReviewBody, request: Request,
                            admin: dict = Depends(require_admin)):
     """人工审核：通过 / 驳回 / 暂缓。审核结论不会被后续扫描覆盖。"""
     return _reply(FusionAdminService.review(
@@ -102,7 +102,7 @@ async def review_candidate(candidate_id: int, body: ReviewBody, request: Request
 
 
 @router.post("/apply")
-async def apply_fusion(body: ApplyBody, request: Request,
+def apply_fusion(body: ApplyBody, request: Request,
                        admin: dict = Depends(require_admin)):
     """应用融合。
 
@@ -115,7 +115,7 @@ async def apply_fusion(body: ApplyBody, request: Request,
 
 
 @router.get("/maps")
-async def list_maps(course_id: int, document_id: int, status: str = None,
+def list_maps(course_id: int, document_id: int, status: str = None,
                     page: int = 1, page_size: int = 20,
                     admin: dict = Depends(require_admin)):
     return _reply(FusionAdminService.list_maps(
@@ -123,14 +123,14 @@ async def list_maps(course_id: int, document_id: int, status: str = None,
 
 
 @router.post("/maps/{fusion_id}/revoke")
-async def revoke_fusion(fusion_id: int, body: RevokeBody, request: Request,
+def revoke_fusion(fusion_id: int, body: RevokeBody, request: Request,
                         admin: dict = Depends(require_admin)):
     return _reply(FusionAdminService.revoke(
         body.course_id, body.document_id, fusion_id, body.confirm, admin, request))
 
 
 @router.post("/runs/{run_id}/undo")
-async def undo_run(run_id: str, body: RevokeBody, request: Request,
+def undo_run(run_id: str, body: RevokeBody, request: Request,
                    admin: dict = Depends(require_admin)):
     return _reply(FusionAdminService.undo_run(
         body.course_id, body.document_id, run_id, body.confirm, admin, request))
@@ -140,14 +140,14 @@ async def undo_run(run_id: str, body: RevokeBody, request: Request,
 
 
 @router.get("/runs")
-async def list_runs(course_id: int, document_id: int, page: int = 1, page_size: int = 20,
+def list_runs(course_id: int, document_id: int, page: int = 1, page_size: int = 20,
                     admin: dict = Depends(require_admin)):
     return _reply(FusionAdminService.list_runs(
         course_id, document_id, page, page_size))
 
 
 @router.get("/conflicts")
-async def list_conflicts(course_id: int, document_id: int, status: str = None,
+def list_conflicts(course_id: int, document_id: int, status: str = None,
                          page: int = 1, page_size: int = 20,
                          admin: dict = Depends(require_admin)):
     return _reply(FusionAdminService.list_conflicts(

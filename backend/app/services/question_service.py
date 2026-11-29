@@ -965,7 +965,8 @@ class QuestionService:
             return {"ok": False, "code": 2005,
                     "message": "文档解析失败：该文档没有可用的原始文件（file_path 为空）"}
         try:
-            text = await DocumentParser.parse(path)
+            # parse 内部是同步文件/PDF 读取，直接 await 会阻塞事件循环
+            text = await DocumentParser.parse_threaded(path)
         except Exception as e:
             return {"ok": False, "code": 2005, "message": f"文档解析失败：{e}"}
         result = parse_text(text, max_questions=max_questions)

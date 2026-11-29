@@ -1,0 +1,140 @@
+"""单元测试：db/dialect.py SQLite → MySQL 方言翻译层
+
+dialect.is_mysql() 每次读 settings.DB_BACKEND，测试用 monkeypatch 切换后端。
+SQLite 后端必须原样透传（零改动回归保障）。
+"""
+import pytest
+
+from app.core.config import settings
+from app.db import dialect
+
+
+@pytest.fixture
+def mysql_mode(monkeypatch):
+    monkeypatch.setattr(settings, "DB_BACKEND", "mysql")
+    yield
+    monkeypatch.setattr(settings, "DB_BACKEND", "sqlite")
+
+
+class TestBackendSwitch:
+    def test_default_is_sqlite(self):
+        assert dialect.is_mysql() is False
+
+    def test_sqlite_passthrough(self):
+        sql = "INSERT OR IGNORE INTO t VALUES (?, ?)"
+        assert dialect.translate_dml(sql) is sql
+
+
+@pytest.mark.usefixtures("mysql_mode")
+class TestTranslateDml:
+    def test_placeholder_translation(self):
+        assert dialect.translate_dml("SELECT * FROM t WHERE a = ? AND b = ?") == \
+            "SELECT * FROM t WHERE a = %s AND b = %s"
+
+    def test_insert_or_ignore(self):
+        assert dialect.translate_dml("INSERT OR IGNORE INTO t (a) VALUES (?)") == \
+            "INSERT IGNORE INTO t (a) VALUES (%s)"
+
+    def test_insert_or_replace(self):
+        assert dialect.translate_dml("INSERT OR REPLACE INTO t (a) VALUES (?)") == \
+            "REPLACE INTO t (a) VALUES (%s)"
+
+    def test_on_conflict_upsert(self):
+        sql = ("INSERT INTO t (a, b) VALUES (?, ?) "
+               "ON CONFLICT(a) DO UPDATE SET b = excluded.b")
+        assert dialect.translate_dml(sql) == (
+            "INSERT INTO t (a, b) VALUES (%s, %s) "
+            "ON DUPLICATE KEY UPDATE b = VALUES(b)")
+
+    def test_on_conflict_multi_column_key(self):
+        sql = ("INSERT INTO t_kp_embedding (course_id, kp_id, embedding) VALUES (?, ?, ?) "
+               "ON CONFLICT(course_id, kp_id) DO UPDATE SET embedding = excluded.embedding, "
+               "updated_at = excluded.updated_at")
+        out = dialect.translate_dml(sql)
+        assert "ON DUPLICATE KEY UPDATE" in out
+        assert "VALUES(embedding)" in out and "VALUES(updated_at)" in out
+        assert "excluded." not in out
+
+    def test_now_function(self):
+        out = dialect.translate_dml(
+            "UPDATE t SET updated_at = datetime('now', 'localtime') WHERE id = ?")
+        assert "DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')" in out
+        assert out.endswith("id = %s")
+
+    def test_now_with_day_modifier(self):
+        """datetime('now','localtime', ?)（参数 '-7 days'）→ DATE_SUB 等价表达式"""
+        out = dialect.translate_dml(
+            "SELECT * FROM t WHERE updated_at < datetime('now', 'localtime', ?)")
+        assert "DATE_SUB(NOW(), INTERVAL" in out
+        assert "%s" in out and "?" not in out
+
+    def test_create_index_if_not_exists_stripped(self):
+        out = dialect.translate_dml(
+            "CREATE INDEX IF NOT EXISTS idx_a ON t(a)")
+        assert "IF NOT EXISTS" not in out
+        assert out.startswith("CREATE INDEX idx_a")
+
+    def test_create_unique_index_if_not_exists_stripped(self):
+        out = dialect.translate_dml(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_a ON t(a)")
+        assert out.startswith("CREATE UNIQUE INDEX uq_a")
+
+
+@pytest.mark.usefixtures("mysql_mode")
+class TestMysqlSchema:
+    @pytest.fixture(scope="class")
+    def stmts(self):
+        return dialect.mysql_schema_statements()
+
+    def _table_ddl(self, stmts, name):
+        for s in stmts:
+            if f"TABLE" in s and f"t_{name}" in s.split("(")[0]:
+                return s
+        raise AssertionError(f"table t_{name} not found")
+
+    def test_statement_count_matches_schema(self, stmts):
+        from app.db.schema import _SCHEMA_SQL
+        assert len(stmts) == len(_SCHEMA_SQL)
+
+    def test_autoincrement_translated(self, stmts):
+        ddl = self._table_ddl(stmts, "user")
+        assert "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY" in ddl
+        assert "AUTOINCREMENT" not in ddl
+
+    def test_indexed_text_columns_become_varchar(self, stmts):
+        ddl = self._table_ddl(stmts, "user")
+        assert "username      VARCHAR(191)" in ddl.replace("username ", "username ")
+        ddl = self._table_ddl(stmts, "kp_embedding")
+        assert "kp_id        VARCHAR(191)" in ddl.replace("kp_id ", "kp_id ")
+
+    def test_timestamp_columns_varchar32_with_expression_default(self, stmts):
+        ddl = self._table_ddl(stmts, "user")
+        assert "VARCHAR(32)" in ddl
+        assert "DEFAULT (DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'))" in ddl
+
+    def test_unindexed_text_stays_text(self, stmts):
+        ddl = self._table_ddl(stmts, "user")
+        assert "password_hash TEXT" in ddl
+
+    def test_engine_and_charset(self, stmts):
+        for s in stmts:
+            if "CREATE TABLE" in s:
+                assert "ENGINE=InnoDB" in s and "utf8mb4" in s
+
+    def test_no_if_not_exists_on_indexes(self, stmts):
+        for s in stmts:
+            if "INDEX" in s and "TABLE" not in s:
+                assert "IF NOT EXISTS" not in s
+
+    def test_partial_unique_index_becomes_functional(self, stmts):
+        joined = "\n".join(stmts)
+        assert "CASE WHEN is_primary = 1 THEN question_id ELSE NULL END" in joined
+
+    def test_check_constraints_kept(self, stmts):
+        ddl = self._table_ddl(stmts, "user")
+        assert "CHECK (role IN ('admin', 'teacher', 'student'))" in ddl
+
+    def test_no_sqlite_only_syntax_left(self, stmts):
+        joined = "\n".join(stmts)
+        assert "datetime('now'" not in joined
+        assert "AUTOINCREMENT" not in joined

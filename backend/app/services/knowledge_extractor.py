@@ -382,18 +382,20 @@ def _is_code_symbol(name: str, category: str = None) -> bool:
     """判断实体名是否为程序符号（函数调用、运算符、关键字），而非课程知识点。
 
     括号不再一律判死：数学/算法知识点本来就常带括号（如「时间复杂度 O(n)」），
-    中文名称里的括号更是正常表达（如「f(x) 的单调性」）。只有**纯 ASCII 的函数
-    调用写法**（BUILD_TREE()、equals()）才视为代码符号；`category='公式'` 与含
-    中文的名称直接跳过括号规则，避免把整类知识点误杀。
+    中文名称里的括号更是正常表达（如「f(x) 的单调性」）。只有**纯 ASCII 且标识符
+    ≥2 字符的函数调用写法**（BUILD_TREE()、equals()）才视为代码符号；`category='公式'`
+    与含中文的名称直接跳过括号规则，避免把整类知识点误杀。
     """
     if not name:
         return True
     if "(" in name or ")" in name:  # 函数调用风格：BUILD_TREE()、equals()
         is_cjk_or_formula = category == "公式" or bool(re.search(r"[一-鿿]", name))
+        # 标识符至少 2 个字符：单字母带括号（O(n)、f(x)）是数学/算法记号的常见写法，
+        # 此前正则允许单字母，会把它们误判为代码符号丢弃（缺陷 D2）。
         if not is_cjk_or_formula and re.fullmatch(
-                r"[A-Za-z_][A-Za-z0-9_]*\s*\([^)]*\)", name.strip()):
+                r"[A-Za-z_][A-Za-z0-9_]+\s*\([^)]*\)", name.strip()):
             return True
-        # 其余带括号名称（O(n)、中文函数说明等）继续走下面的运算符/关键字判定
+        # 其余带括号名称（O(n)、f(x)、中文函数说明等）继续走下面的运算符/关键字判定
     if re.fullmatch(r"[=+\-*/%<>!&|^~]+", name):  # 纯运算符：== 等
         return True
     compact = name.replace(" ", "")
