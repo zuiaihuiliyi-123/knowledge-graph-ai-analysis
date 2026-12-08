@@ -58,8 +58,24 @@ class TestTranslateDml:
     def test_now_function(self):
         out = dialect.translate_dml(
             "UPDATE t SET updated_at = datetime('now', 'localtime') WHERE id = ?")
-        assert "DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')" in out
+        assert "DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%S')" in out
         assert out.endswith("id = %s")
+
+    def test_escape_percent_protects_date_format(self):
+        """带参数时字面 % 必须转义，且 DATE_FORMAT 的秒用 %S 不与 %s 占位符撞名。"""
+        out = dialect.translate_dml(
+            "UPDATE t SET updated_at = datetime('now', 'localtime') WHERE id = ?")
+        assert dialect.escape_percent(out) == (
+            "UPDATE t SET updated_at = "
+            "DATE_FORMAT(NOW(), '%%Y-%%m-%%d %%H:%%i:%%S') WHERE id = %s")
+
+    def test_translate_column_decl(self):
+        """TEXT + 字面量默认值 / 参与索引 → VARCHAR(191)；普通 TEXT 原样保留。"""
+        assert dialect.translate_column_decl("TEXT NOT NULL DEFAULT 'PENDING'") == \
+            "VARCHAR(191) NOT NULL DEFAULT 'PENDING'"
+        assert dialect.translate_column_decl("TEXT", indexed=True) == "VARCHAR(191)"
+        assert dialect.translate_column_decl("TEXT") == "TEXT"
+        assert dialect.translate_column_decl("TEXT DEFAULT NULL") == "TEXT DEFAULT NULL"
 
     def test_now_with_day_modifier(self):
         """datetime('now','localtime', ?)（参数 '-7 days'）→ DATE_SUB 等价表达式"""
@@ -110,7 +126,12 @@ class TestMysqlSchema:
     def test_timestamp_columns_varchar32_with_expression_default(self, stmts):
         ddl = self._table_ddl(stmts, "user")
         assert "VARCHAR(32)" in ddl
-        assert "DEFAULT (DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s'))" in ddl
+        assert "DEFAULT (DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%S'))" in ddl
+
+    def test_text_with_literal_default_becomes_varchar(self, stmts):
+        """MySQL 不允许 TEXT 字面量默认值：graph_status 必须翻成 VARCHAR。"""
+        ddl = self._table_ddl(stmts, "document")
+        assert "graph_status      VARCHAR(191) NOT NULL DEFAULT 'PENDING'" in ddl
 
     def test_unindexed_text_stays_text(self, stmts):
         ddl = self._table_ddl(stmts, "user")

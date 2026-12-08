@@ -14,7 +14,7 @@ MySQL 方言差异的处理口径：
 | `INSERT OR IGNORE INTO`          | `INSERT IGNORE INTO` |
 | `INSERT OR REPLACE INTO`         | `REPLACE INTO` |
 | `ON CONFLICT(cols) DO UPDATE SET x = excluded.x` | `ON DUPLICATE KEY UPDATE x = VALUES(x)`（冲突键由唯一索引决定，列清单省略） |
-| `datetime('now','localtime')`    | `DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')`（保持「字符串时间戳」口径，Python 侧有字符串比较） |
+| `datetime('now','localtime')`    | `DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%S')`（保持「字符串时间戳」口径，Python 侧有字符串比较） |
 | `datetime('now','localtime', ?)`（参数如 '-7 days'） | `DATE_SUB(NOW(), INTERVAL n DAY)` 的等价表达式 |
 | `INTEGER PRIMARY KEY AUTOINCREMENT` | `BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY` |
 | 部分唯一索引 `WHERE is_primary=1` | 函数索引 `((CASE WHEN is_primary=1 THEN question_id ELSE NULL END))` |
@@ -29,7 +29,8 @@ from .schema import _SCHEMA_SQL
 # MySQL utf8mb4 索引长度上限 3072 字节：VARCHAR(191) × 4 = 764B，复合索引内多列叠加也安全
 _INDEXED_TEXT_WIDTH = 191
 _TIMESTAMP_WIDTH = 32
-_TIMESTAMP_EXPR = "DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')"
+# 秒用 %S（与 %s 等价）：小写 %s 会被 PyMySQL 当成参数占位符，与 escape_percent 冲突
+_TIMESTAMP_EXPR = "DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%S')"
 
 
 def is_mysql() -> bool:
@@ -55,7 +56,7 @@ _RE_CREATE_INDEX_IF_NOT_EXISTS = re.compile(
 _DAYS_AGO_EXPR = (
     "DATE_FORMAT(DATE_SUB(NOW(), INTERVAL "
     "(0 - CAST(SUBSTRING_INDEX(%s, ' ', 1) AS SIGNED)) DAY), "
-    "'%Y-%m-%d %H:%i:%s')"
+    "'%Y-%m-%d %H:%i:%S')"
 )
 
 
@@ -94,6 +95,11 @@ _RE_INLINE_AUTONINC = re.compile(
     r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", re.IGNORECASE)
 _RE_NOW_DEFAULT = re.compile(
     r"DEFAULT\s*\(\s*datetime\(\s*'now'\s*,\s*'localtime'\s*\)\s*\)", re.IGNORECASE)
+# MySQL 不允许 TEXT/BLOB 列使用**字面量**默认值（1091/1101）：
+# `TEXT NOT NULL DEFAULT 'PENDING'` 在 SQLite 合法，在 MySQL 建表直接失败。
+# 这类列基本都是短枚举（parse_status / role / source …），转 VARCHAR(191) 即可。
+# 只匹配非 NULL 默认值：`DEFAULT NULL` 对 TEXT 列是合法的。
+_RE_DEFAULT_LITERAL = re.compile(r"\bDEFAULT\b(?!\s+NULL\b)", re.IGNORECASE)
 
 
 def _collect_indexed_columns(table_ddl: str, index_sqls: list) -> set:
@@ -132,7 +138,8 @@ def _translate_column_line(line: str, indexed_cols: set) -> str:
     elif re.search(r"\bTEXT\b", s):
         if is_timestamp:
             replacement = f"VARCHAR({_TIMESTAMP_WIDTH})"
-        elif col in indexed_cols or "UNIQUE" in s.upper() or "PRIMARY KEY" in s.upper():
+        elif (col in indexed_cols or "UNIQUE" in s.upper() or "PRIMARY KEY" in s.upper()
+              or _RE_DEFAULT_LITERAL.search(s)):
             replacement = f"VARCHAR({_INDEXED_TEXT_WIDTH})"
         else:
             replacement = "TEXT"
@@ -183,6 +190,32 @@ def _translate_index_stmt(stmt: str) -> str:
             s = (f"CREATE UNIQUE INDEX {base.group(2)} ON {base.group(3)} "
                  f"((CASE WHEN is_primary = 1 THEN {base.group(4).strip()} ELSE NULL END))")
     return s
+
+
+def escape_percent(sql: str) -> str:
+    """把非占位符的 `%` 转义为 `%%`（仅带参数执行时调用）。
+
+    translate_dml 生成的 `DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%S')` 含字面量 %；
+    PyMySQL 在 args 非空时会执行 `query % args`，未转义的字面 % 会抛
+    `ValueError: unsupported format character 'Y'`。参数为空时传 None 不格式化，
+    故不需要转义。
+    """
+    return re.sub(r"%(?!s)", "%%", sql)
+
+
+def translate_column_decl(decl: str, indexed: bool = False) -> str:
+    """翻译迁移里 `ALTER TABLE ... ADD COLUMN` 的列声明（SQLite 路径原样返回）。
+
+    DML 翻译走不到 DDL，但 MySQL 对 ALTER 的列声明有两条硬约束：
+    - TEXT 列不能带字面量默认值（`TEXT NOT NULL DEFAULT 'PENDING'` → 1101）；
+    - 参与索引的 TEXT 列必须给出长度。
+    迁移动态补的这类列都是短枚举/短码，统一转 VARCHAR(191)。
+    """
+    if not is_mysql() or not re.search(r"\bTEXT\b", decl):
+        return decl
+    if indexed or _RE_DEFAULT_LITERAL.search(decl):
+        return re.sub(r"\bTEXT\b", f"VARCHAR({_INDEXED_TEXT_WIDTH})", decl, count=1)
+    return decl
 
 
 def mysql_schema_statements() -> list:

@@ -13,7 +13,8 @@ SQLite → MySQL 数据迁移脚本（一次性搬迁）。
 
 - 连接参数读环境变量：MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE
   （与 app 运行同一套配置，见 backend/.env.example）。
-- `--yes` 为显式确认：本脚本会向目标库写数据（目标表非空时默认拒绝，--force 可清库重来）。
+- `--yes` 为显式确认：本脚本会向目标库写数据（目标表非空时默认拒绝，
+  --force 可清库重来，包含 Alembic 的 alembic_version 版本表）。
 - 源库只读（immutable URI），不会改动 SQLite 数据。
 """
 import argparse
@@ -118,26 +119,46 @@ def main() -> int:
                 f"CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
             cur.execute(f"USE `{settings.MYSQL_DATABASE}`")
 
+        # 目标表非空时拒绝（除非 --force）：否则会在已有数据上重复插入，
+        # 轻则主键冲突中断、重则留下半成品。与文件头注释的承诺一致。
+        if not args.force:
+            with dst.cursor() as cur:
+                existing = []
+                for t in TABLES_IN_FK_ORDER:
+                    cur.execute(
+                        "SELECT 1 FROM information_schema.TABLES "
+                        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s LIMIT 1", (t,))
+                    if not cur.fetchone():
+                        continue
+                    cur.execute(f"SELECT COUNT(*) AS c FROM `{t}`")
+                    n = cur.fetchone()["c"]
+                    if n:
+                        existing.append((t, n))
+            if existing:
+                print("[FAIL] 目标库已有数据，拒绝覆盖（可加 --force 清库重来）：")
+                for t, n in existing:
+                    print(f"  {t}: {n} 行")
+                return 1
+
         if args.force:
             with dst.cursor() as cur:
                 cur.execute("SET FOREIGN_KEY_CHECKS = 0")
                 for t in TABLES_IN_FK_ORDER:
                     cur.execute(f"DROP TABLE IF EXISTS `{t}`")
+                # 版本表必须一起清掉：否则 init_tables 会判为 versioned，
+                # 误以为表结构已建好而跳过基线，随后拷数据报 Unknown column。
+                cur.execute("DROP TABLE IF EXISTS `alembic_version`")
                 cur.execute("SET FOREIGN_KEY_CHECKS = 1")
             dst.commit()
             print("已清空目标库业务表（--force）")
 
-        # 建表（方言层翻译后的 MySQL DDL）
-        from app.db.dialect import mysql_schema_statements
-        with dst.cursor() as cur:
-            for stmt in mysql_schema_statements():
-                try:
-                    cur.execute(stmt)
-                except Exception as exc:
-                    if "1061" in str(exc) or "Duplicate key name" in str(exc):
-                        continue          # 索引已存在（幂等）
-                    raise
-        dst.commit()
+        # 建表 + 幂等迁移：必须走应用自身的 init_tables()，而不是只执行
+        # mysql_schema_statements()。_SCHEMA_SQL 刻意不含「后续新增列」
+        # （join_code / grade_status / import_status / governance_status …），
+        # 它们只由 _migrate() 的 ALTER TABLE 补齐；只建基础表就拷数据会报
+        # Unknown column 'join_code'。init_tables 幂等，重复执行安全。
+        from app.db.database import sql_db
+        sql_db.init_tables()
 
         report = {}
         started = time.monotonic()
@@ -178,11 +199,12 @@ def main() -> int:
         elapsed = time.monotonic() - started
         print(f"\n迁移完成：{len(report)} 张表 / {sum(report.values())} 行 / {elapsed:.1f}s")
         if mismatches:
-            print("❌ 行数不一致（需人工核对）：")
+            print("[FAIL] 行数不一致（需人工核对）：")
             for t, a, b in mismatches:
                 print(f"  {t}: 源 {a} 行 / 目标 {b} 行")
             return 1
-        print("✅ 逐表行数核对一致")
+        # 不用 emoji：Windows GBK 控制台 encode 不了，会在成功路径上抛 UnicodeEncodeError
+        print("[OK] 逐表行数核对一致")
         return 0
     finally:
         src.close()

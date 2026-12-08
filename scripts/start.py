@@ -3,7 +3,8 @@
 
 设计目标：
 - 不写死任何本机路径。Neo4j 优先用 NEO4J_HOME / PATH / 常见安装目录发现；
-  找不到或连接失败时**不阻塞**前后端启动（SQLite 会由后端自动建库）。
+  找不到或连接失败时**不阻塞**前后端启动。关系型数据库（MySQL / SQLite）
+  由后端启动时自动建库并跑 Alembic 迁移；本脚本只做只读预检。
 - Windows / macOS / Linux 共用这一份脚本；根目录 start.bat、start.sh 只是入口包装。
 - 首次运行可在缺少依赖时自动安装（--no-install 可关闭）。
 - Ctrl+C 会结束由本脚本启动的进程（不会动用户原本已开着的服务）。
@@ -13,7 +14,7 @@
     python start.py --check         # 只做环境检查，不启动、不安装
     python start.py --backend-only  # 只启动后端
     python start.py --frontend-only # 只启动前端
-    python start.py --no-db         # 跳过 Neo4j 检查/启动
+    python start.py --no-db         # 跳过 Neo4j 检查/启动（关系型数据库仍会检查）
     python start.py --public        # 对外模式：打包前端，由后端 8000 单端口提供
                                     # （局域网访问 / 内网穿透，见 docs/外网访问指南.md）
 """
@@ -56,7 +57,7 @@ IS_WINDOWS = os.name == "nt"
 BACKEND_IMPORTS = (
     "fastapi", "uvicorn", "neo4j", "openai", "jwt", "dotenv", "numpy",
     "pydantic", "multipart", "docx", "pdfplumber", "PyPDF2", "jieba",
-    "tiktoken", "aiofiles",
+    "tiktoken", "aiofiles", "pymysql", "sqlalchemy", "alembic",
 )
 
 _print_lock = threading.Lock()
@@ -193,12 +194,14 @@ class ProcessManager:
 # 环境检查
 # ---------------------------------------------------------------------------
 def _run(cmd: list[str], cwd: Path | None = None, timeout: int = 60,
-         capture: bool = True) -> subprocess.CompletedProcess:
+         capture: bool = True, env: dict[str, str] | None = None
+         ) -> subprocess.CompletedProcess:
+    merged_env = {**os.environ, **env} if env else None
     return subprocess.run(
         cmd, cwd=str(cwd) if cwd else None, timeout=timeout,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.STDOUT if capture else None,
-        text=True, encoding="utf-8", errors="replace",
+        text=True, encoding="utf-8", errors="replace", env=merged_env,
     )
 
 
@@ -574,6 +577,112 @@ def prepare_neo4j(py: Path | None, args: argparse.Namespace,
 
 
 # ---------------------------------------------------------------------------
+# 关系型数据库预检（MySQL / SQLite）
+# ---------------------------------------------------------------------------
+def _db_conf() -> dict[str, str]:
+    """读取关系库配置；环境变量优先于 .env，默认值与 backend/config.py 一致。"""
+    values = parse_env_file(ENV_PATH if ENV_PATH.exists() else ENV_EXAMPLE)
+
+    def get(key: str, default: str = "") -> str:
+        return (os.environ.get(key) or values.get(key) or default).strip()
+
+    return {
+        "backend": (get("DB_BACKEND", "sqlite") or "sqlite").lower(),
+        "host": get("MYSQL_HOST", "127.0.0.1"),
+        "port": get("MYSQL_PORT", "3306"),
+        "database": get("MYSQL_DATABASE", "kgqa"),
+        "sqlite_path": get("SQLITE_DB_PATH", "./data/app.db"),
+    }
+
+
+# 在 backend/ 下用后端解释器执行：凭据从 settings/.env 读，不出现在命令行。
+_MYSQL_PROBE_CODE = """
+import pymysql
+from app.core.config import settings
+try:
+    conn = pymysql.connect(
+        host=settings.MYSQL_HOST, port=settings.MYSQL_PORT,
+        user=settings.MYSQL_USER, password=settings.MYSQL_PASSWORD,
+        charset="utf8mb4", autocommit=True, connect_timeout=5,
+    )
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1")
+        cur.execute(
+            "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA "
+            "WHERE SCHEMA_NAME = %s", (settings.MYSQL_DATABASE,),
+        )
+        exists = 1 if cur.fetchone() is not None else 0
+    conn.close()
+    print("KG_DB|0|%d|" % exists)
+except Exception as exc:
+    msg = str(exc).replace("\\n", " ")[:300]
+    print("KG_DB|1|0|" + msg)
+"""
+
+
+def _mysql_probe(py: Path, conf: dict[str, str]) -> tuple[bool, bool, str]:
+    """返回 (认证是否成功, 库是否存在, 错误信息)。只读，不建库。"""
+    result = _run([str(py), "-c", _MYSQL_PROBE_CODE],
+                  cwd=BACKEND_DIR, timeout=20)
+    output = (result.stdout or "").strip()
+    line = next((ln for ln in output.splitlines() if ln.startswith("KG_DB|")), "")
+    if not line:
+        return False, False, (f"探测脚本无有效输出（退出码 {result.returncode}）："
+                              f"{output[-200:]}")
+    parts = line.split("|", 3)
+    failed = len(parts) > 1 and parts[1] == "1"
+    exists = len(parts) > 2 and parts[2] == "1"
+    error = parts[3] if len(parts) > 3 else ""
+    return (not failed), exists, error
+
+
+def prepare_mysql(py: Path | None, args: argparse.Namespace,
+                  check_only: bool) -> tuple[bool, str]:
+    """关系型数据库只读预检：TCP → 认证 → 库是否存在。
+
+    不建库、不迁移、不启动服务；建库与 Alembic 迁移由后端 lifespan 的
+    init_tables() 完成（保持“先备份再迁移”的顺序）。
+    """
+    conf = _db_conf()
+    if conf["backend"] != "mysql":
+        return True, f"使用 SQLite：{conf['sqlite_path']}（后端启动时自动建目录/建表）"
+
+    host, port = conf["host"], conf["port"]
+    try:
+        port_num = int(port)
+    except ValueError:
+        port_num = 3306
+
+    if not _port_open(host, port_num, timeout=2):
+        return False, (
+            f"MySQL 未启动或不可达（{host}:{port}）。请先手动启动数据库服务：\n"
+            "  Windows（管理员 cmd）：net start <MySQL 服务名>"
+            "（常见 MySQL80 / MySQL96 / MySQL）\n"
+            "  Linux：sudo systemctl start mysqld\n"
+            "  本脚本不会自动启动 MySQL 服务。"
+        )
+
+    if not py:
+        return True, f"MySQL 端口 {host}:{port} 已监听（Python 依赖未就绪，跳过认证探测）"
+
+    ok, exists, error = _mysql_probe(py, conf)
+    if not ok:
+        return False, (
+            f"MySQL 端口已监听，但连接/认证失败：{error}\n"
+            "  请检查 .env 的 MYSQL_USER / MYSQL_PASSWORD 及账号权限"
+        )
+
+    name = conf["database"]
+    if exists:
+        return True, f"MySQL 已就绪：{name}@{host}:{port}"
+    if check_only:
+        return True, (f"MySQL 已就绪：{name}@{host}:{port}；库 {name} 不存在"
+                      "（--check 只读，不建库）")
+    return True, (f"MySQL 已就绪：{name}@{host}:{port}；库 {name} 不存在，"
+                  "后端启动时将自动 CREATE DATABASE IF NOT EXISTS")
+
+
+# ---------------------------------------------------------------------------
 # 启动流程
 # ---------------------------------------------------------------------------
 def _check_port_or_raise(label: str, host: str, port: int, url: str) -> None:
@@ -686,6 +795,13 @@ def check_mode(py: Path | None, npm: str | None, args: argparse.Namespace,
             info(f"前端端口 {FRONTEND_PORT}：可用")
 
     if not args.frontend_only and not backend_reuse:
+        rdb_conf = _db_conf()
+        rdb_ok, rdb_message = prepare_mysql(py, args, check_only=True)
+        info(f"关系型数据库（{rdb_conf['backend']}）："
+             f"{'可用' if rdb_ok else '不可用'} — {rdb_message}")
+        if not rdb_ok:
+            issues += 1
+
         db_ok, db_message = prepare_neo4j(py, args, manager, check_only=True)
         info(f"Neo4j：{'可用' if db_ok else '不可用'} — {db_message}")
         if not db_ok and not args.no_db:
@@ -767,6 +883,12 @@ def run(args: argparse.Namespace) -> int:
             return check_mode(py, npm, args, manager, backend_reuse, frontend_reuse)
 
         if need_backend and not backend_reuse:
+            rdb_ok, rdb_message = prepare_mysql(py, args, check_only=False)
+            info(f"关系型数据库：{'可用' if rdb_ok else '不可用'} — {rdb_message}")
+            if not rdb_ok:
+                # 关系库是后端启动的硬依赖：只提示并退出，不尝试拉起 MySQL 服务
+                raise StartupError(rdb_message)
+
             db_ok, db_message = prepare_neo4j(py, args, manager, check_only=False)
             info(f"Neo4j：{'可用' if db_ok else '不可用'} — {db_message}")
             if not db_ok and not args.no_db:
@@ -860,7 +982,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--no-install", action="store_true",
                         help="缺少依赖时直接报错，不自动安装")
     parser.add_argument("--no-db", action="store_true",
-                        help="跳过 Neo4j 检查与启动")
+                        help="跳过 Neo4j 检查与启动（关系型数据库仍会预检并自动初始化）")
     parser.add_argument("--no-browser", action="store_true",
                         help="启动完成后不自动打开浏览器")
     parser.add_argument("--reload", action="store_true",

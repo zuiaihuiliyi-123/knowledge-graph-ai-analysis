@@ -7,6 +7,12 @@ build/
 .env
 *.egg
 
+# 测试临时目录与缓存（conftest 在 TEMP 不可用时回落到仓库目录，Windows 下偶有残留）
+backend/kgqa_test_*/
+backend/pytest-of-*/
+backend/kgu_*/
+.pytest_cache/
+
 # 虚拟环境
 venv/
 .venv/
@@ -102,3 +108,6 @@ Thumbs.db
 
 # OpenStax 原始教材 PDF（体积大,仅保留本地,不提交）
 backend/data/sample_docs/openstax_*/*.pdf
+
+# 演示视频压缩包（84MB，仅保留本地，不入库）
+docs/作品材料/S4 项目演示视频/

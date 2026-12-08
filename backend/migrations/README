@@ -1,0 +1,12 @@
+Alembic 迁移目录。
+
+- versions/0001_baseline.py 是当前结构的基线，复用 app/db/schema.py 与 dialect.py，
+  不再复制第二份建表定义。
+- 新 schema 变更请用（在 backend/ 下）：
+    python -m alembic revision -m "说明"
+  然后在生成的 versions/*.py 里手写 op.execute / op.add_column 等。
+  项目没有 ORM，`--autogenerate` 不可用。
+- 已有库自动接入：后端启动时 init_tables() 检测到“有业务表但无 alembic_version”
+  会先跑旧 _migrate 修到当前结构，再自动 stamp 到基线。
+- 查看当前版本：
+    python -m alembic current

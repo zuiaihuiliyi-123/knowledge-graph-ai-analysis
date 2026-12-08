@@ -62,12 +62,18 @@ class _MySQLConnectionAdapter:
 
     def execute(self, sql: str, params: tuple = ()):
         cur = self._conn.cursor()
-        cur.execute(dialect.translate_dml(sql), params)
+        # 空参数必须传 None：PyMySQL 对非 None 的 args 会做 `query % args` 格式化，
+        # 而翻译后的 SQL 可能含 DATE_FORMAT 的 '%Y-%m-%d ...' 百分号字面量，
+        # 传 () 会报 "not enough arguments for format string"。
+        # 带参数时则要把字面 % 转义为 %%，否则同样会被当成格式化符解析。
+        query = dialect.translate_dml(sql)
+        cur.execute(dialect.escape_percent(query) if params else query, params or None)
         return cur
 
     def executemany(self, sql: str, rows):
         cur = self._conn.cursor()
-        cur.executemany(dialect.translate_dml(sql), rows)
+        query = dialect.translate_dml(sql)
+        cur.executemany(dialect.escape_percent(query) if rows else query, rows or None)
         return cur
 
     def commit(self):

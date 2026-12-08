@@ -39,6 +39,7 @@ class TestTempDatabase:
             assert "t_user" in names
             assert "t_course" in names
             assert "t_kp_embedding" in names
+            assert "alembic_version" in names      # 新库由 Alembic 基线建表并纳管
         finally:
             conn.close()
 

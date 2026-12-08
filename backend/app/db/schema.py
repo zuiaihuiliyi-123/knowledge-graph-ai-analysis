@@ -698,4 +698,44 @@ _SCHEMA_SQL = [
     """,
     "CREATE INDEX IF NOT EXISTS idx_ti_code ON t_teacher_invite_code(code);",
     "CREATE INDEX IF NOT EXISTS idx_ti_status ON t_teacher_invite_code(status);",
+
+    # 租户（组织/学校）。t_user / t_course 的 tenant_id 由 _migrate_tenancy() 补列，
+    # 不写进各自的 CREATE TABLE，避免新库与旧库结构分叉。
+    """
+    CREATE TABLE IF NOT EXISTS tenants (
+        tenant_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+        code        TEXT NOT NULL UNIQUE,
+        name        TEXT NOT NULL,
+        status      INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
+        created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    )
+    """,
+
+    # AI 用量账本（LLM / Embedding 真实计费口径）。
+    # 只记录、不做硬配额：reported=0 表示上游未返回 usage（不是真实的 0 token）。
+    # 不建外键：用户/课程删除后历史账本仍需保留用于成本分析。
+    """
+    CREATE TABLE IF NOT EXISTS t_ai_usage (
+        usage_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id         INTEGER,
+        user_id           INTEGER,
+        course_id         INTEGER,
+        document_id       INTEGER,
+        operation         TEXT NOT NULL,
+        provider          TEXT NOT NULL,
+        model             TEXT,
+        prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens      INTEGER NOT NULL DEFAULT 0,
+        request_count     INTEGER NOT NULL DEFAULT 1,
+        reported          INTEGER NOT NULL DEFAULT 1,
+        source            TEXT,
+        created_at        TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ai_usage_user_time ON t_ai_usage(user_id, created_at);",
+    "CREATE INDEX IF NOT EXISTS idx_ai_usage_course_time ON t_ai_usage(course_id, created_at);",
+    "CREATE INDEX IF NOT EXISTS idx_ai_usage_op_time ON t_ai_usage(operation, created_at);",
+    "CREATE INDEX IF NOT EXISTS idx_ai_usage_tenant_time ON t_ai_usage(tenant_id, created_at);",
 ]

@@ -15,14 +15,6 @@ openai==1.59.3
 # 图数据库
 neo4j==5.27.0
 
-# RAG框架（可选，代码中尚未使用）
-# 注意：chromadb 0.5.23 的依赖 chroma-hnswlib 在 Windows + Python 3.12 下无预编译 wheel，
-# 会回退到源码编译并要求安装 Microsoft Visual C++ 14.0 编译器。
-# 做向量检索重写时再启用（建议改用有 py3.12 wheel 的新版 chromadb 1.x 或 SiliconFlow bge-m3 等替代方案）
-# langchain==0.3.14
-# langchain-community==0.3.14
-# chromadb==0.5.23
-
 # 文本处理
 tiktoken==0.8.0
 jieba==0.42.1
@@ -44,6 +36,12 @@ PyJWT==2.12.1
 # MySQL 后端驱动（仅 DB_BACKEND=mysql 时使用；默认 sqlite 后端不 import 它，
 # 但统一锁定进清单，避免部署 MySQL 时依赖漂移）
 PyMySQL==1.1.1
+
+# 数据库迁移（Alembic 管理表结构版本；SQLAlchemy 仅作其 Engine/URL 层，
+# 项目业务代码仍是手写 SQL、无 ORM。Mako 是 Alembic 的模板引擎，一并锁定）
+SQLAlchemy==2.0.54
+alembic==1.20.1
+Mako==1.4.3
 
 # Redis 协作层（可选；CACHE_BACKEND=redis / TASK_QUEUE=arq 时启用，默认不建连接）
 # redis-py 供 core/cache.py（版本失效 / 注册表 / 分布式锁），arq 供 app/worker.py 任务队列
