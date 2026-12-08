@@ -207,12 +207,12 @@
 
 | 模块 | 状态 | 证据 |
 |---|---|---|
-| `services/git_analyzer.py` + `git_kg_manager.py`（约 1000 行） | 无 API、无前端、无计划书引用 | 全仓库无路由引用 |
+| `services/git_analyzer.py` + `git_kg_manager.py` | **已于 2026-11-29 删除**（原约 1000 行、零引用） | 全仓库无引用 |
 | `services/question_extractor.py` | 已实现 LLM 抽题，但**没有调用方** | `question_service` 只 import `question_importer` |
 | `services/relation_completion.py` | 只有 `python -m` CLI | 无路由 |
-| `api/knowledge_graph.py` | `/api/kg/*` 已标 DEPRECATED | 前端已改用 `/api/v1/graph` |
+| `api/knowledge_graph.py` | canonical `/api/v1/kg/*`；旧 `/api/kg/*` 仅 deprecated 别名 | 前端已统一 `/api/v1` |
 | `app/models/` | 空目录，无 ORM 模型 | 只有 `__init__.py` |
-| `langchain` / `chromadb` | requirements 已注释，代码零 import | 不是当前技术栈 |
+| `langchain` / `chromadb` | **已从 requirements 移除**，代码零 import | 不是当前技术栈 |
 
 ### 需要本人确认的事实 ⚠️
 
@@ -295,7 +295,7 @@ flowchart TB
     C --> S
     C --> G
     C --> A
-    A -->|"/api/v1/*、/api/auth/*"| API
+    A -->|"/api/v1/*、/api/v1/auth/*"| API
     API --> SVC
     API --> CORE
     SVC --> PARSER
@@ -502,7 +502,7 @@ flowchart LR
 ### 学生注册
 
 1. 前端 `RegisterView.vue` 提交 `username/password/role=student`。
-2. `POST /api/auth/register` → `AuthService.register`。
+2. `POST /api/v1/auth/register` → `AuthService.register`。
 3. 校验用户名、密码长度、角色；学生直接创建。
 4. 密码经 PBKDF2 哈希后写入 `t_user`。
 5. 返回 `access_token + user`，前端写入 `localStorage.kg_token` / `kg_user`。
@@ -1066,7 +1066,7 @@ flowchart TD
 ### 局限（必须承认）
 
 - **同步阻塞代码跑在 async 端点里**：openai 同步客户端、Neo4j 同步驱动、文件读写会阻塞事件循环。项目只在问答/抽取等关键路径用了 `asyncio.to_thread`，没有整体异步化。
-- 没有 ORM/Alembic，手写 SQL 和迁移，schema 演进靠 `_migrate`。
+- 没有 ORM，业务 SQL 全部手写；表结构自 2026-11-29 起由 **Alembic** 管理（基线复用原 `_SCHEMA_SQL`，旧库自动对齐并 stamp），此前的幂等 `_migrate` 保留为旧库一次性对齐路径。
 - 多 worker 不安全：`_running_docs`、信号量、指标、限流、向量缓存都是进程内状态。
 
 ## 3.5 为什么用 SQLite
@@ -1215,7 +1215,7 @@ flowchart TD
 
 - 手写 SQL，表和查询完全可控，便于展示数据库设计。
 - 代价：没有类型安全、迁移靠手写、重复代码多。
-- 答辩时可以说：“我们知道 ORM 的好处，但本项目表结构稳定、查询以聚合为主，手写 SQL 更透明；如果长期维护，会引入 SQLAlchemy + Alembic。”
+- 答辩时可以说：“我们知道 ORM 的好处，但本项目表结构稳定、查询以聚合为主，手写 SQL 更透明。我们没有引入 ORM，但为了避免手工改表，已经引入 SQLAlchemy + Alembic 中的 Alembic 做版本化迁移：基线复用原 DDL，旧库启动时自动对齐并 stamp。”
 
 ### 没有 Docker
 
@@ -1254,7 +1254,7 @@ flowchart TD
 
 ### 核心代码
 
-- `api/auth.py`：`/api/auth/*`
+- `api/auth.py`：`/api/v1/auth/*`
 - `services/auth_service.py`：登录、注册、改密、token 签发
 - `core/security.py`：PBKDF2 哈希、JWT 编解码
 - `core/dependencies.py`：`get_current_user`、`require_teacher`、`require_admin`
@@ -1630,12 +1630,11 @@ Recall@K = |OFF_topK ∩ ON_all| / K
 
 ## 4.17 孤岛模块：答辩时怎么处理
 
-### `git_analyzer.py` / `git_kg_manager.py`
+### `git_analyzer.py` / `git_kg_manager.py`（已删除）
 
-- 约 1000 行（当前 1015 行），实现 Git 历史分析、LLM commit 语义分析、Neo4j 建模、版本恢复影响评估。
-- 无 API、无前端、计划书未提。
-- **答辩口径**：“这是早期探索的代码版本分析原型，没有纳入最终产品范围；当前产品聚焦课程文档图谱。保留在仓库里是为了记录探索过程，如果重新整理会移到独立分支。”
-- 不要说“这是我们的功能之一”，除非能演示。
+- 原约 1000 行（1015 行），实现 Git 历史分析、LLM commit 语义分析、Neo4j 建模、版本恢复影响评估。
+- 无 API、无前端、计划书未提；2026-11-29 技术债清理时**已整体删除**。
+- **答辩口径**：“这是早期探索的代码版本分析原型，没有纳入最终产品范围；当前产品聚焦课程文档图谱，相关代码已在技术债清理中删除。”
 
 ### `question_extractor.py`
 
@@ -1647,9 +1646,9 @@ Recall@K = |OFF_topK ∩ ON_all| / K
 - 只有 CLI，没有路由。
 - **口径**：“这是离线的关系补全实验脚本，用于尝试补 PRECEDES 边，没有接入产品流程。”
 
-### `/api/kg/*`
+### `/api/v1/kg/*`
 
-- 已标 DEPRECATED，仅管理员可用；前端已改用 `/api/v1/graph`。
+- 已收口到 `/api/v1/kg`（旧 `/api/kg` 仅 deprecated 别名，不进 OpenAPI），仅管理员可用；前端已改用 `/api/v1/graph`。
 - **口径**：“这是早期全局图谱接口，没有文档隔离，已经不推荐使用；新接口按课程+文档隔离。”
 
 ---
@@ -3330,7 +3329,7 @@ flowchart TB
 
 | 域 | 前端方法 | 后端端点 | 鉴权 |
 |---|---|---|---|
-| 认证 | `login/register/changePassword/logout` | `/api/auth/*` | 部分公开 |
+| 认证 | `login/register/changePassword/logout` | `/api/v1/auth/*` | 部分公开 |
 | 课程 | `listCourses/getMyCourses/createCourse/...` | `/api/v1/courses/*` | 登录/教师 |
 | 成员 | `getCourseMembers/approveMember/...` | `/api/v1/courses/{id}/members/*` | 管理 |
 | 邀请 | `createInvite/previewInvite/acceptInvite` | `/api/v1/invites/*` | 登录 |
@@ -3354,7 +3353,7 @@ flowchart TB
 LoginView.handleLogin
  → store.login
  → api.login
- → POST /api/auth/login
+ → POST /api/v1/auth/login
  → AuthService.login
  → t_user 校验
  → JWT
@@ -4085,7 +4084,7 @@ StudentPracticeTab.submitCurrent
 ### Q25. 为什么不用 ORM？
 
 **简洁版**：
-> 表结构稳定、查询以聚合为主，手写 SQL 更透明，也便于展示数据库设计。代价是没有类型安全和自动迁移；长期维护会引入 SQLAlchemy + Alembic。
+> 表结构稳定、查询以聚合为主，手写 SQL 更透明，也便于展示数据库设计。代价是没有 ORM 的类型安全；迁移方面已单独引入 Alembic 做版本化管理（基线复用原 DDL，旧库自动 stamp）。
 
 ### Q26. 为什么没有 Docker？
 
@@ -4826,7 +4825,7 @@ StudentPracticeTab.submitCurrent
 ### 挑战 1：你们的系统是否真的实现了所声称的功能？
 
 **诚实回答**：
-> 核心链路都能现场演示：上传、抽取、图谱、编辑、问答、路径、题库、练习、批改、管理、融合。但有三类要区分：第一，部分功能是简化实现，比如路径是图遍历不是手写 BFS，推荐是规则不是模型；第二，有些是规划/未完成，比如问答基线对比、推荐效果验证、Docker；第三，有一个孤岛模块（Git 分析）没有挂路由。我们不会把规划说成已完成。
+> 核心链路都能现场演示：上传、抽取、图谱、编辑、问答、路径、题库、练习、批改、管理、融合。但有两类要区分：第一，部分功能是简化实现，比如路径是图遍历不是手写 BFS，推荐是规则不是模型；第二，有些是规划/未完成，比如问答基线对比、推荐效果验证、Docker。我们不会把规划说成已完成。（Git 分析孤岛模块已在技术债清理中删除。）
 
 ### 挑战 2：哪些部分是你们自己开发的，哪些依赖第三方？
 
@@ -5391,7 +5390,7 @@ flowchart LR
 | 13 | PRECEDES 从未评测 | 使用说明 | 六文档有 7 条 Gold | 写“样本很少，早期四章为 0” |
 | 14 | 题库题型 | 交付说明写只有 3 种 | 5 种 + 教师批改 | 写 5 种 |
 | 15 | 路径穿越 | 交付说明写有风险 | 已修复 | 删除过时描述 |
-| 16 | langchain 死依赖 | CLAUDE.md 写仍在 requirements | 已注释 | 更新 CLAUDE |
+| 16 | langchain 死依赖 | 已从 requirements 移除 | 已清理 | 无需再提 |
 | 17 | 代码规模 | CLAUDE 写 12.6k/2.3万 | 约 2.55 万/3.49 万（2026-11-14 实测） | 更新或删具体行数 |
 | 18 | ProfileView 改密 | — | 未写回新 token，旧 token 失效 | 需修复/说明 ⚠️ |
 | 19 | join_mode 管理端映射 | — | `auto/closed` 显示英文 | 小问题，可修 |

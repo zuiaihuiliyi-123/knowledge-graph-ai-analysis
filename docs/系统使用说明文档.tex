@@ -118,6 +118,7 @@
 \midrule
 v1.0 & — & 初版：安装部署、操作流程、常见问题 & — \\
 v2.0 & — & 按竞赛交付要求重构为七章结构；新增快速启动、部署验收、赛题指标自检、系统测试、术语表；按角色拆分 FAQ；修正 RAG 与路径算法表述 & — \\
+v2.1 & 2026-11-29 & 关系库默认切换为 MySQL：新增 MySQL 安装/建库/环境变量说明，补充 Alembic 迁移与版本核对、MySQL 故障排查、备份恢复与演示前检查清单 & — \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -287,9 +288,10 @@ v2.0 & — & 按竞赛交付要求重构为七章结构；新增快速启动、�
 └──────┬──────────────────────────────┬───────────────┘
        │                              │
 ┌──────▼──────────┐          ┌────────▼──────────────┐
-│  Neo4j 5.x      │          │  SQLite (app.db)      │
-│  知识图谱本体    │          │  用户/课程/文档/题库    │
-│  节点与关系      │          │  学习记录/向量          │
+│  Neo4j 5.x      │          │  MySQL（默认）         │
+│  知识图谱本体    │          │  或 SQLite（回退）     │
+│  节点与关系      │          │  用户/课程/文档/题库    │
+│                 │          │  学习记录/向量          │
 └─────────────────┘          └───────────────────────┘
        │
 ┌──────▼──────────────────────────────────────────────┐
@@ -333,6 +335,7 @@ RAG 框架 & LangChain、LlamaIndex（可选） & \textbf{自研检索链路} & 
 \midrule
 Python & ≥ 3.10 \\
 Node.js & ≥ 18 \\
+MySQL & 8.0.16+（默认关系库；库不存在时自动创建） \\
 Neo4j & 5.x \\
 操作系统 & Windows / macOS / Linux \\
 浏览器 & Chrome / Edge 最新版（图谱渲染依赖 Canvas 与 WebGL） \\
@@ -375,11 +378,12 @@ GPU & 不需要 \\
 \bottomrule
 \end{tabularx}
 \end{center}
-\textbf{两点需要特别说明}：
+\textbf{三点需要特别说明}：
 
 \begin{enumerate}
 \item \textbf{公开课程的元数据只对学生开放。} 学生需要看到公开课程详情才能提交加入申请；教师对本人课程之外无可见性，避免教师误入他人课程。
 \item \textbf{「已被移除」优先于「公开」。} 被移除的成员不会因课程转为公开而自动恢复，必须重新申请。
+\item \textbf{多租户隔离（MVP）}：每个用户与课程都归属一个租户（组织/学校）。跨租户的课程详情、公开课发现、加课码/申请/邀请一律拒绝；平台管理员（\texttt{tenant\_id=NULL}）可跨租户治理。当前没有租户管理界面，新用户/新课程默认进入「默认租户」。
 \end{enumerate}
 
 \chapter{系统安装与部署}
@@ -387,30 +391,39 @@ GPU & 不需要 \\
 
 \section{快速启动（竞赛演示用）}
 
-\textbf{这是最短路径。} 假设本机已安装 Python 3.10+、Node.js 18+、Neo4j 5.x，完整流程如下：
+\textbf{这是最短路径。} 假设本机已安装 Python 3.10+、Node.js 18+、MySQL 8.0.16+、Neo4j 5.x，完整流程如下（没有 MySQL 时见下方「SQLite 回退」）：
 
 \begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small,frame=single,framesep=4pt,rulecolor=\color{codeframe}]
-# (1) 启动 Neo4j（Neo4j Desktop 点击 Start；或命令行）
+# (1) 启动 MySQL（Windows 管理员 cmd：net start <MySQL 服务名>；Linux：sudo systemctl start mysqld）
+#    库不需要手工创建：后端启动时会 CREATE DATABASE IF NOT EXISTS
+
+# (2) 启动 Neo4j（Neo4j Desktop 点击 Start；或命令行）
 cd neo4j-community-5.x && ./bin/neo4j console      # Windows: bin\neo4j.bat console
 
-# (2) 配置后端环境变量
+# (3) 配置后端环境变量
 cd backend
 cp .env.example .env                                # Windows CMD 见下方对照表
-# 用编辑器打开 .env，至少填写：LLM_API_KEY、EMBEDDING_API_KEY、NEO4J_PASSWORD、SECRET_KEY
+# 用编辑器打开 .env，至少填写：LLM_API_KEY、EMBEDDING_API_KEY、NEO4J_PASSWORD、
+# MYSQL_PASSWORD、SECRET_KEY
 
-# (3) 安装后端依赖
+# (4) 安装后端依赖
 python -m venv .venv
 .venv\Scripts\activate                              # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 
-# (4) 启动后端（保持终端开启）
+# (5) 启动后端（保持终端开启；自动建库、跑 Alembic 迁移、创建引导账号）
 python -m uvicorn app.main:app --reload
 
-# (5) 新开终端，启动前端（保持终端开启）
+# (6) 新开终端，启动前端（保持终端开启）
 cd frontend-vue
 npm install
 npm run dev
 \end{Verbatim}
+
+\begin{notebox}
+\textbf{SQLite 回退（无需安装 MySQL）}：在 \texttt{.env} 中设 \texttt{DB\_BACKEND=sqlite}，后端会自动创建 \texttt{SQLITE\_DB\_PATH} 指向的库文件与表结构。
+
+\end{notebox}
 
 \textbf{访问系统：} 浏览器打开 <http://localhost:5173>
 
@@ -422,6 +435,7 @@ npm run dev
 \toprule
 检查点 & 成功标志 & 失败时跳转 \\
 \midrule
+MySQL 启动 & \texttt{mysql -u<用户> -p -e "SELECT 1"} 能返回结果；服务端口 3306 监听 & 6.1 Q2 \\
 Neo4j 启动 & 访问 \texttt{http://localhost:7474} 能打开 Neo4j Browser & 6.1 Q1 \\
 后端启动 & 终端出现 \texttt{Uvicorn running on http://127.0.0.1:8000} & 6.1 Q2 \\
 健康接口 & \texttt{curl http://localhost:8000/health} 返回 \texttt{\{"status":"ok"\}} & 6.1 Q3 \\
@@ -464,6 +478,7 @@ Neo4j 启动 & 访问 \texttt{http://localhost:7474} 能打开 Neo4j Browser & 6
 Python & ≥ 3.10 & \texttt{python --version} \\
 Node.js & ≥ 18 & \texttt{node --version} \\
 npm & 随 Node.js & \texttt{npm --version} \\
+MySQL & 8.0.16+（默认） & \texttt{mysql --version}；服务端 \texttt{SELECT VERSION();} \\
 Neo4j & 5.x & Neo4j Desktop 或 \texttt{neo4j --version} \\
 \bottomrule
 \end{tabularx}
@@ -505,9 +520,12 @@ cd 知识图谱AI分析
 │   │   ├── api/                路由层（18 个模块）
 │   │   ├── services/           业务逻辑层（24 个模块）
 │   │   ├── core/               基础设施（数据库、权限、安全、配置）
+│   │   ├── db/                 关系库连接、迁移调度（migrations/migrate）
 │   │   └── utils/              文本处理等工具
-│   ├── data/                   运行期数据（SQLite 与上传文件）
-│   ├── scripts/                13 个运维/评测脚本
+│   ├── data/                   运行期数据（SQLite 回退库、上传文件、备份）
+│   ├── migrations/             Alembic 迁移目录（基线 + 后续 revision）
+│   ├── alembic.ini             Alembic 配置（URL 由应用配置注入）
+│   ├── scripts/                运维/评测脚本（含 init_db.py）
 │   ├── test_*.py               端到端验证脚本（自带断言）
 │   ├── eval_*.py               评测脚本（结果落 eval_data/）
 │   ├── requirements.txt        依赖清单（版本精确锁定）
@@ -520,7 +538,63 @@ cd 知识图谱AI分析
 \end{Verbatim}
 
 
-\section{图数据库与外部服务配置}
+\section{数据库与外部服务配置}
+
+
+\subsection{安装并启动 MySQL（默认关系库）}
+
+关系型库默认使用 \textbf{MySQL 8.0.16+}，存储用户、课程、文档元数据、题库、学习记录与全部向量；Neo4j 只存图谱本体。MySQL 是外部服务，必须先于后端启动。
+
+\textbf{启动服务：}
+
+\begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small,frame=single,framesep=4pt,rulecolor=\color{codeframe}]
+# Windows（管理员 cmd；先用 sc query type= service state= all | findstr /i mysql 查服务名）
+net start <MySQL 服务名>        # 常见 MySQL80 / MySQL96 / MySQL
+
+# Linux
+sudo systemctl start mysqld
+\end{Verbatim}
+
+\textbf{验证：}
+
+\begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small,frame=single,framesep=4pt,rulecolor=\color{codeframe}]
+mysql -u<用户> -p -e "SELECT VERSION();"
+\end{Verbatim}
+
+\textbf{建库与建表：}
+
+\begin{itemize}
+\item \textbf{不需要手工建库}。后端首次启动会自动执行 \texttt{CREATE DATABASE IF NOT EXISTS}（\texttt{utf8mb4}），要求 \texttt{MYSQL\_USER} 具备 \texttt{CREATE} 权限；
+\item 表结构由 \textbf{Alembic} 自动迁移（\texttt{backend/migrations/}），不需要手工执行建表 SQL；
+\item 也可在启动前显式初始化/检查：
+\end{itemize}
+\begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small,frame=single,framesep=4pt,rulecolor=\color{codeframe}]
+cd backend
+python scripts/init_db.py --check   # 只读：库是否存在、当前 schema 版本
+python scripts/init_db.py           # 建库 + Alembic 迁移 + 引导账号
+\end{Verbatim}
+
+\textbf{连接信息（\texttt{.env}）：}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}XXX@{}}
+\toprule
+变量 & 默认值 & 说明 \\
+\midrule
+\texttt{DB\_BACKEND} & \texttt{mysql} & 改为 \texttt{sqlite} 可零安装回退 \\
+\texttt{MYSQL\_HOST} & \texttt{127.0.0.1} &  \\
+\texttt{MYSQL\_PORT} & \texttt{3306} &  \\
+\texttt{MYSQL\_USER} & \texttt{root} & 需要建库/建表权限 \\
+\texttt{MYSQL\_PASSWORD} & 空 & \textbf{必须填写为实际密码} \\
+\texttt{MYSQL\_DATABASE} & \texttt{kgqa} & 不存在时自动创建 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\begin{notebox}
+无 MySQL 环境时：把 \texttt{DB\_BACKEND} 改为 \texttt{sqlite}，库文件路径由 \texttt{SQLITE\_DB\_PATH} 决定，后端同样会自动建文件与表结构。
+
+\end{notebox}
 
 
 \subsection{安装并启动 Neo4j}
@@ -607,9 +681,14 @@ cp .env.example .env          # Windows CMD: copy .env.example .env
 \texttt{EMBEDDING\_MODEL} & $\checkmark$ & \texttt{BAAI/bge-m3} \\
 \texttt{NEO4J\_URI} & $\checkmark$ & \texttt{bolt://localhost:7687} \\
 \texttt{NEO4J\_USER} & $\checkmark$ & \texttt{neo4j} \\
-\texttt{NEO4J\_PASSWORD} & $\checkmark$ & 2.4.1 中设置的密码 \\
+\texttt{NEO4J\_PASSWORD} & $\checkmark$ & 2.4.2 中设置的密码 \\
 \texttt{SECRET\_KEY} & $\checkmark$ & JWT 签名密钥，见下方生成方法 \\
-\texttt{SQLITE\_DB\_PATH} & $\square$ & 默认 \texttt{./data/app.db}（相对 \texttt{backend/}）；\textbf{建议改为仓库外路径}（如 \texttt{../../kg-data/app.db}）——历史提交曾跟踪 \texttt{backend/data/app.db}，切分支会静默覆盖本地库（见 \texttt{问题修复记录.md} 第 7 条） \\
+\texttt{DB\_BACKEND} & $\checkmark$ & \texttt{mysql}（默认）/ \texttt{sqlite} \\
+\texttt{MYSQL\_HOST} / \texttt{MYSQL\_PORT} & $\checkmark$ & 默认 \texttt{127.0.0.1:3306} \\
+\texttt{MYSQL\_USER} & $\checkmark$ & 默认 \texttt{root}，需有建库/建表权限 \\
+\texttt{MYSQL\_PASSWORD} & $\checkmark$ & MySQL 实际密码（模板默认为空，必须填写） \\
+\texttt{MYSQL\_DATABASE} & $\checkmark$ & 默认 \texttt{kgqa}，不存在时自动创建 \\
+\texttt{SQLITE\_DB\_PATH} & $\square$ & 仅 \texttt{DB\_BACKEND=sqlite} 时生效，默认 \texttt{./data/app.db}（相对 \texttt{backend/}）；\textbf{建议改为仓库外路径}（如 \texttt{../../kg-data/app.db}）——历史提交曾跟踪 \texttt{backend/data/app.db}，切分支会静默覆盖本地库（见 \texttt{问题修复记录.md} 第 7 条） \\
 \texttt{UPLOAD\_DIR} & $\square$ & 默认 \texttt{./data/uploads} \\
 \texttt{DEFAULT\_ADMIN\_USERNAME} & $\square$ & 默认 \texttt{sysadmin} \\
 \texttt{DEFAULT\_ADMIN\_PASSWORD} & $\square$ & 见 2.6.1 \\
@@ -648,6 +727,16 @@ pip install -r requirements.txt
 
 \end{todobox}
 
+表结构由 \textbf{Alembic} 管理（\texttt{backend/migrations/}）。后端启动会自动建库并迁移；如需在启动前显式初始化或查看版本：
+
+\begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small,frame=single,framesep=4pt,rulecolor=\color{codeframe}]
+cd backend
+python scripts/init_db.py --check    # 只读：库是否存在 / 当前 schema 版本
+python scripts/init_db.py            # 备份(SQLite) + 建库 + 迁移 + 引导账号
+python -m alembic current            # 当前 revision（新库应为 0001_baseline）
+python -m alembic revision -m "说明" # 新增 schema 变更（无 ORM，需手写 revision）
+\end{Verbatim}
+
 
 \subsection{前端}
 
@@ -679,13 +768,19 @@ npm install
 \toprule
 终端 & 命令 & 工作目录 \\
 \midrule
-(1) Neo4j & 见 2.4.1 & Neo4j 安装目录 \\
-(2) 后端 & \texttt{python -m uvicorn app.main:app --reload} & \texttt{backend/} \\
-(3) 前端 & \texttt{npm run dev} & \texttt{frontend-vue/} \\
+(1) MySQL & 见 2.4.1（Windows 服务可设开机自启） & 系统服务 \\
+(2) Neo4j & 见 2.4.2 & Neo4j 安装目录 \\
+(3) 后端 & \texttt{python -m uvicorn app.main:app --reload} & \texttt{backend/} \\
+(4) 前端 & \texttt{npm run dev} & \texttt{frontend-vue/} \\
 \bottomrule
 \end{tabularx}
 \end{center}
-\textbf{后端首次启动}会自动完成建表、迁移与引导账号创建。\textbf{请留意这段日志}——其中可能包含一次性随机密码。
+\textbf{后端首次启动}会自动完成：MySQL 建库（不存在时）→ Alembic 建表/迁移（旧库自动对齐并 stamp）→ 引导账号创建。\textbf{请留意这段日志}——其中可能包含一次性随机密码。
+
+\begin{notebox}
+也可以直接用一键脚本 \texttt{python start.py}：它会先做\textbf{只读}预检（MySQL 端口/认证/库是否存在、Neo4j 可选），再启动前后端。MySQL 服务未启动时脚本只提示并退出，不会自动拉起服务；预检详情见 一键启动说明.md。
+
+\end{notebox}
 
 
 \subsection{引导账号}
@@ -753,10 +848,11 @@ npm install
 10 & 智能问答 & 返回回答并附带引用来源 & $\square$ \\
 11 & 学习路径 & 标记「已掌握」后，推荐结果发生变化 & $\square$ \\
 12 & 数据落库检查 & Neo4j 中 \texttt{MATCH (n:KnowledgePoint) RETURN count(n)} 大于 0 & $\square$ \\
+13 & 关系库初始化 & \texttt{cd backend \&\& python scripts/init\_db.py --check} 显示 \texttt{versioned；0001\_baseline}（或首次启动后 \texttt{python -m alembic current} 为 head） & $\square$ \\
 \bottomrule
 \end{tabularx}
 \end{center}
-\textbf{第 12 项的说明}：这一步用于确认图谱真的写入了 Neo4j，而不只是 SQLite 里有文档记录。这是新环境部署最容易出错的地方——\textbf{Neo4j 的数据不随代码仓库走}，\texttt{git clone} 只能拿到 SQLite。
+\textbf{第 12 项的说明}：这一步用于确认图谱真的写入了 Neo4j，而不只是关系库里有文档记录。这是新环境部署最容易出错的地方——\textbf{MySQL / Neo4j 的数据都不随代码仓库走}，\texttt{git clone} 只得到代码与迁移脚本；表结构会在后端启动时由 Alembic 自动创建，但业务数据与图谱需要单独导出/导入。
 
 
 \subsection{最小验证数据}
@@ -851,8 +947,9 @@ Prompt 版本 & v1.5（定稿） \\
 \warnmark{} \textbf{不要不加分析地照搬 \texttt{--workers 4}。} 适用性取决于两点：
 
 \begin{itemize}
-\item \textbf{SQLite 的写入并发}：SQLite 采用库级写锁，多进程并发写入会互相阻塞甚至报 \texttt{database is locked}。本项目为写入较少的教学场景，若并发写压力上升，应改用「单写进程 + 读副本」或迁移到 PostgreSQL/MySQL；
-\item \textbf{Neo4j 连接池}：每个 worker 会建立自己的连接池。worker 数量 × 连接数不应超过 Neo4j 的 \texttt{dbms.connector.bolt.thread\_pool\_max\_size}。
+\item \textbf{关系库的写入并发}：默认 MySQL 已能承载多 worker 并发写；若回退到 SQLite（\texttt{DB\_BACKEND=sqlite}），其库级写锁会让多进程并发写入互相阻塞，此时应改用「单写进程 + 读副本」或切换回 MySQL；
+\item \textbf{Neo4j 连接池}：每个 worker 会建立自己的连接池。worker 数量 × 连接数不应超过 Neo4j 的 \texttt{dbms.connector.bolt.thread\_pool\_max\_size}；
+\item \textbf{首次迁移}：多 worker 同时启动时，MySQL 侧用 \texttt{GET\_LOCK} 串行化迁移；SQLite 回退下建议首次用单进程启动完成迁移后再加 worker。
 \end{itemize}
 在本项目的预期负载下（课堂规模、数十人并发），\textbf{单进程配合异步即可满足}；\texttt{--workers} 主要用于提高并发请求吞吐，需结合实际压测结果确定。
 
@@ -1112,7 +1209,7 @@ Prompt 版本 & v1.5（定稿） \\
 
 \begin{enumerate}
 \item \textbf{不要试图创建自定义关系类型。} 系统对关系类型有白名单校验，非法值会回退为「相关关系」，自定义类型不会生效。
-\item \textbf{修改知识点描述会使该文档的向量索引失效}，下次问答会重新计算整个文档的向量（涉及外部 API 调用），首次响应会明显变慢。详见 4.4.4。
+\item \textbf{修改知识点描述只会使该知识点的向量失效}（行级），下次问答只重算这一条；同文档其他知识点向量复用。详见 4.4.4。
 \end{enumerate}
 \end{todobox}
 
@@ -1528,10 +1625,10 @@ AI 助手悬浮球（推荐） & 任意页面右下角 \\
 
 \textbf{操作入口}：左侧导航 → 「系统监控」
 
-\textbf{功能}：展示请求量、响应耗时、错误数等运行指标。
+\textbf{功能}：展示请求量、响应耗时、错误数等运行指标，以及 \textbf{AI token 用量}（近 14 天按场景分组、未上报调用数）。
 
 \begin{notebox}
-\textbf{指标口径}：这些数据来自\textbf{内存中的实时计数}，不写入数据库、不落日志。这样设计的目的是避免监控本身成为新的性能负担或故障点。\textbf{因此进程重启后计数会清零}，它反映的是本次运行期间的情况，不提供历史趋势。
+\textbf{指标口径}：请求/耗时/错误数来自\textbf{内存中的实时计数}，不写入数据库、不落日志；进程重启后计数清零。\textbf{AI token 用量不同}：它是持久化账本（\texttt{t\_ai\_usage}），只记录上游真实上报的 usage，上游未返回时标为「未上报」，不推算金额。
 
 \end{notebox}
 
@@ -1711,16 +1808,17 @@ AI 助手悬浮球（推荐） & 任意页面右下角 \\
 \toprule
 编辑动作 & 影响 \\
 \midrule
-修改知识点名称 / 类别 / 描述 & \textbf{该文档的向量索引整体失效}，下次问答重新计算 \\
-删除知识点 & 该节点及其关联关系一并删除 \\
-新建 / 删除关系 & 仅影响该关系 \\
+修改知识点名称 / 类别 / 描述 & \textbf{只失效该 kp} 的向量与文本缓存，其余知识点复用 \\
+删除知识点 & 该节点、关联关系、该 kp 的向量/文本缓存一并删除 \\
+新建知识点 & 补该 kp 的文本缓存；向量按需懒构建 \\
+新建 / 删除关系 & 仅影响该关系（关系不参与向量） \\
 \bottomrule
 \end{tabularx}
 \end{center}
-\begin{todobox}
-\warnmark{} 第一项影响范围较广，演示与日常使用时需注意，详见 4.4.4。
+\begin{notebox}
+详见 4.4.4。重新抽取文档仍会让 kp\_id 整体更换，需要全量重建。
 
-\end{todobox}
+\end{notebox}
 
 
 \section{个性化学习路径推荐}
@@ -1929,11 +2027,11 @@ B 解锁的后续知识 & 从 B 出发的边（出边） \\
 
 \textbf{构建时机}：系统采用\textbf{懒构建}——首次问答时若发现索引缺失，才现场生成该文档全部知识点的向量。
 
-\textbf{重建时机}：每次问答前会比对图谱中当前的知识点与已存储的向量是否一致，不一致则整体重建。
+\textbf{重建时机}：每次问答前会比对图谱中当前的知识点与已存储的向量是否一致，按 \textbf{kp\_id 差集}只补新增、只删消失的向量。
 
-\textbf{失效粒度}：\textbf{整个文档}。教师修改任意一个知识点的描述，会导致该文档全部向量被删除，下次问答时全量重算。
+\textbf{失效粒度（行级）}：教师修改/删除\textbf{某一个}知识点，只失效该 kp 的向量与文本缓存；同文档其他知识点保留。下次问答只对这一个 kp 调用 embedding API。文档重试/删除、图谱重抽取（kp\_id 整体更换）仍按整文档清理。
 
-\textbf{为什么要整份重建而不是只更新一条}：知识点重新抽取时，其内部标识会整体更换。旧向量会指向已不存在的节点，而数据库表中的记录「非空」会让系统误以为索引有效、永不重建。因此系统采用「整份比对、整份重建」的策略，用一定的性能代价换取索引不会失效后无声无息。
+\textbf{为什么不能只靠「比对集合」}：修改描述不会改变 kp\_id 集合，所以编辑入口必须显式做单条失效；\texttt{sync\_index} 的集合比对只负责「新增/消失」的知识点。两类机制配合，避免旧文本向量被长期静默复用。
 
 \textbf{对使用者的影响}：
 
@@ -1943,8 +2041,9 @@ B 解锁的后续知识 & 从 B 出发的边（出边） \\
 \toprule
 场景 & 表现 \\
 \midrule
-首次对该文档提问 & 明显较慢（需现场生成向量） \\
-教师编辑过该文档的知识点后首次提问 & 明显较慢（全量重建） \\
+首次对该文档提问 & 明显较慢（需现场生成全部向量） \\
+编辑一个知识点后首次提问 & 略慢（只重算该 kp，其余复用） \\
+重新抽取 / 删除文档后首次提问 & 明显较慢（kp\_id 整体更换，全量重建） \\
 后续提问 & 正常速度 \\
 \bottomrule
 \end{tabularx}
@@ -2474,6 +2573,33 @@ pip install -r requirements.txt
 \textbf{仍无法解决时}：重启机器是最直接的办法。
 
 
+\subsection{Q7：MySQL 无法连接 / 建库失败}
+
+\textbf{问题现象}：后端启动失败，日志出现 \texttt{Can't connect to MySQL server}、\texttt{Access denied}、\texttt{Unknown database} 或 \texttt{CREATE DATABASE} 权限错误；\texttt{python start.py} 提示「MySQL 未启动或不可达」。
+
+\textbf{可能原因}：MySQL 服务未启动；\texttt{MYSQL\_PASSWORD} 错误；账号无建库权限；\texttt{MYSQL\_DATABASE} 库名非法。
+
+\textbf{解决步骤}：
+
+\begin{enumerate}
+\item 先做只读检查（不建库、不迁移）：\texttt{cd backend \&\& python scripts/init\_db.py --check}
+\item 服务未启动：
+\begin{itemize}
+\item Windows（管理员 cmd）：\texttt{net start <MySQL 服务名>}；先用 \texttt{sc query type= service state= all | findstr /i mysql} 查服务名
+\item Linux：\texttt{sudo systemctl start mysqld}
+\item \texttt{start.py} 只提示、不自动启动服务
+\end{itemize}
+\item 认证失败：核对 \texttt{.env} 的 \texttt{MYSQL\_USER} / \texttt{MYSQL\_PASSWORD}，可用 \texttt{mysql -u<用户> -p -e "SELECT 1"} 验证
+\item 建库权限不足：让管理员授予 \texttt{CREATE} 权限，或手工执行
+\end{enumerate}
+\texttt{CREATE DATABASE kgqa CHARACTER SET utf8mb4 COLLATE utf8mb4\_unicode\_ci;}
+
+\begin{enumerate}
+\item 检查 \texttt{.env} 的 \texttt{DB\_BACKEND} 是否为 \texttt{mysql}；无 MySQL 环境可临时改为 \texttt{sqlite}
+\end{enumerate}
+\textbf{仍无法解决时}：执行 \texttt{cd backend \&\& python scripts/init\_db.py}，查看完整异常；再对照 MySQL 的 \texttt{my.ini} / 错误日志定位（端口、绑定地址、认证插件）。
+
+
 \section{教师端操作问题}
 
 
@@ -2795,7 +2921,7 @@ pip install -r requirements.txt
 
 \textbf{问题现象}：在另一台电脑上 \texttt{git clone} 项目并启动后，已有课程还在，但图谱是空的。
 
-\textbf{可能原因}：\textbf{Neo4j 的数据不随代码仓库走。} SQLite 数据库文件（\texttt{app.db}）在项目目录内，会随代码一起获取；但 Neo4j 的数据存储在它自己的数据目录中，\texttt{git clone} 拿不到。
+\textbf{可能原因}：\textbf{Neo4j 的数据不随代码仓库走。} 关系库（MySQL / SQLite）与 Neo4j 的数据都在各自的数据目录中，\texttt{git clone} 只能拿到代码；表结构可自动重建，但知识点节点与关系必须从旧环境导出/导入。
 
 \textbf{解决步骤}（任选其一）：
 
@@ -2811,26 +2937,35 @@ pip install -r requirements.txt
 
 \textbf{问题现象}：教师修改了知识点描述，之后第一次提问耗时明显偏长。
 
-\textbf{说明}：\textbf{这是预期行为。} 向量索引的失效粒度是\textbf{整个文档}——修改任意一个知识点会导致该文档全部向量被删除，下次问答时全量重算。详见 4.4.4。
+\textbf{说明}：\textbf{这是预期行为，但影响已缩小到行级。} 修改一个知识点只会删除该 kp 的向量，下次问答只重算这一条；首次仍会略慢（需要一次 embedding 调用 + 文档缓存重载）。重新抽取文档或删除文档才会全量重建。详见 4.4.4。
 
-\textbf{解决步骤}：无需处理，等待索引重建完成即可。若希望避免，可在修改后先提一个无关问题把索引「热」起来。
+\textbf{解决步骤}：无需处理，等待该条向量生成即可。若希望避免现场等待，可在修改后先提一个无关问题把索引「热」起来。
 
 \textbf{仍无法解决时}：若耗时异常长，确认该文档的知识点数量是否过大。
 
 
-\subsection{Q6：数据库文件损坏或数据异常}
+\subsection{Q6：数据库损坏或数据异常}
 
-\textbf{问题现象}：SQLite 报错，或数据出现异常。
+\textbf{问题现象}：MySQL 报错（连接中断、表损坏、\texttt{Unknown column}），或 SQLite 报错，数据出现异常。
 
 \textbf{解决步骤}：
 
 \begin{enumerate}
 \item \textbf{立即停止后端服务}，避免继续写入
-\item 备份当前的 \texttt{backend/data/app.db}（即使已损坏，也保留以便分析）
+\item 备份当前库（即使已损坏，也保留以便分析）：
+\begin{itemize}
+\item MySQL：\texttt{mysqldump kgqa > kgqa\_broken.sql}
+\item SQLite：复制 \texttt{SQLITE\_DB\_PATH} 指向的 \texttt{.db} 文件
+\end{itemize}
 \item 从最近的备份恢复（见 7.1）
+\item 检查 schema 版本：\texttt{cd backend \&\& python scripts/init\_db.py --check}；若版本缺失/异常，启动后端会自动按 legacy 对齐并 stamp
 \end{enumerate}
-\textbf{仍无法解决时}：SQLite 自带完整性检查，可执行 \texttt{PRAGMA integrity\_check;} 查看损坏程度。
+\textbf{仍无法解决时}：
 
+\begin{itemize}
+\item MySQL：\texttt{CHECK TABLE <表名>;} 查看损坏表；必要时用备份重建。
+\item SQLite：执行 \texttt{PRAGMA integrity\_check;} 查看损坏程度。
+\end{itemize}
 
 \subsection{Q7：测试脚本运行后演示数据被污染}
 
@@ -2843,10 +2978,10 @@ pip install -r requirements.txt
 \begin{enumerate}
 \item 停止使用演示库运行测试
 \item 手动清理测试数据，或从备份恢复
-\item \textbf{今后在运行测试前先备份 \texttt{app.db}}，或另建一份数据库专用于测试
+\item \textbf{今后在运行测试前先备份关系库}：MySQL 用 \texttt{mysqldump}，SQLite 复制 \texttt{app.db}；或另建一份数据库/库名专用于测试
 \end{enumerate}
 \begin{todobox}
-\warnmark{} \textbf{这是本项目当前的一个已知风险}：验证脚本默认连接线上库，没有独立的测试环境配置。建议在演示前统一执行一次数据清理，并核对 \texttt{t\_course}、\texttt{t\_document}、\texttt{t\_question}、\texttt{t\_kp\_embedding} 等关键表的计数。
+\warnmark{} \textbf{这是本项目当前的一个已知风险}：多数 \texttt{backend/test\_*.py} 验证脚本默认连接线上库（由 \texttt{DB\_BACKEND} 决定），没有独立的测试环境配置；\texttt{backend/tests/} 下的 pytest 套件则强制使用临时 SQLite、不碰线上数据。建议在演示前统一执行一次数据清理，并核对 \texttt{t\_course}、\texttt{t\_document}、\texttt{t\_question}、\texttt{t\_kp\_embedding} 等关键表的计数。
 
 \end{todobox}
 
@@ -2897,25 +3032,37 @@ pip install -r requirements.txt
 \toprule
 \# & 数据 & 位置 & 内容 \\
 \midrule
-1 & SQLite 数据库 & \texttt{backend/data/app.db} & 用户、课程、文档元数据、题库、学习记录、全部向量 \\
+1 & 关系型数据库 & MySQL 的 \texttt{MYSQL\_DATABASE}（默认 \texttt{kgqa}）；回退时是 \texttt{SQLITE\_DB\_PATH} 指向的文件 & 用户、课程、文档元数据、题库、学习记录、全部向量 \\
 2 & 上传的原始文件 & \texttt{backend/data/uploads/} & 按 \texttt{\{课程ID\}/\{文档ID\}\_\{文件名\}} 组织 \\
 3 & Neo4j 数据 & Neo4j 的 \texttt{data/} 目录 & 知识图谱本体（节点与关系） \\
 \bottomrule
 \end{tabularx}
 \end{center}
 \begin{todobox}
-\warnmark{} \textbf{只备份其中一项是不够的}：SQLite 里没有图数据，Neo4j 里没有用户和向量，uploads 里只有原始文件。\textbf{三者缺一，系统都无法恢复到可用状态。}
+\warnmark{} \textbf{只备份其中一项是不够的}：关系库里没有图数据，Neo4j 里没有用户和向量，uploads 里只有原始文件。\textbf{三者缺一，系统都无法恢复到可用状态。}
 
 \end{todobox}
 
 
 \subsection{备份方法}
 
-\textbf{SQLite 与上传文件}：
+\textbf{MySQL（默认）}：
+
+\begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small,frame=single,framesep=4pt,rulecolor=\color{codeframe}]
+# 逻辑备份（可在服务运行时执行，--single-transaction 保证一致性）
+mysqldump -u<用户> -p --single-transaction --routines --triggers kgqa > kgqa_backup.sql
+\end{Verbatim}
+
+\begin{notebox}
+备份文件同时包含业务数据与 \texttt{alembic\_version} 版本表，恢复后 schema 版本自动对得上。\textbf{MySQL 模式下后端启动时的文件级自动备份不生效}，请把 \texttt{mysqldump} 纳入日常备份计划。
+
+\end{notebox}
+
+\textbf{SQLite（回退模式）与上传文件}：
 
 \begin{enumerate}
 \item \textbf{先停止后端服务}（避免备份过程中数据正在写入）
-\item 直接复制 \texttt{backend/data/} 整个目录
+\item 直接复制 \texttt{backend/data/} 整个目录（或仅 \texttt{SQLITE\_DB\_PATH} 与 \texttt{uploads/}）
 \end{enumerate}
 \begin{notebox}
 \textbf{为什么建议停服}：SQLite 采用 WAL 模式，运行中直接复制文件可能出现主库文件与 WAL 文件不一致的情况。停服是最稳妥的方式。
@@ -2941,11 +3088,11 @@ pip install -r requirements.txt
 \midrule
 1 & 停止后端服务 & 避免恢复期间有写入 \\
 2 & 停止 Neo4j &  \\
-3 & 恢复 \textbf{SQLite}：将备份的 \texttt{app.db} 覆盖到 \texttt{backend/data/app.db} &  \\
+3 & 恢复 \textbf{关系库}：MySQL 执行 \texttt{mysql -u<用户> -p kgqa < kgqa\_backup.sql}；SQLite 用备份文件覆盖 \texttt{SQLITE\_DB\_PATH} & 业务表与 \texttt{alembic\_version} 一起恢复 \\
 4 & 恢复 \textbf{上传文件}：将备份的 \texttt{uploads/} 覆盖到 \texttt{backend/data/uploads/} &  \\
 5 & 恢复 \textbf{Neo4j 数据}：通过 Dump 载入或覆盖数据目录 &  \\
 6 & 启动 Neo4j，确认状态正常 &  \\
-7 & 启动后端，观察启动日志是否有迁移报错 &  \\
+7 & 启动后端，观察启动日志是否有迁移报错 & 若 \texttt{alembic\_version} 缺失，启动时会自动对齐并 stamp \\
 8 & 执行恢复后验证（见下表） &  \\
 \bottomrule
 \end{tabularx}
@@ -3002,7 +3149,7 @@ pip install -r requirements.txt
 \item 与审计日志中记录的该用户操作\textbf{失去对应关系}；
 \item 若该用户是课程创建者，课程将失去归属。
 \end{itemize}
-\textbf{操作前必须完整备份 \texttt{app.db}。}
+\textbf{操作前必须完整备份关系库}（MySQL：\texttt{mysqldump}；SQLite：复制库文件）。
 
 \end{todobox}
 
@@ -3010,9 +3157,9 @@ pip install -r requirements.txt
 
 \begin{enumerate}
 \item 停止后端服务
-\item 备份 \texttt{backend/data/app.db}
+\item 备份关系库（MySQL \texttt{mysqldump kgqa > backup.sql}，或复制 SQLite 库文件）
 \item 确认该账号确实需要重建，并记录其 \texttt{user\_id} 以便后续清理孤立数据
-\item 通过 SQLite 客户端删除该用户记录
+\item 通过 MySQL 客户端（\texttt{mysql -u<用户> -p kgqa}）或 SQLite 客户端删除该用户记录
 \item 配置 \texttt{DEFAULT\_ADMIN\_PASSWORD} 或 \texttt{DEFAULT\_TEACHER\_PASSWORD} 环境变量
 \item 重启后端，账号将以新密码重建
 \end{enumerate}
@@ -3087,9 +3234,9 @@ pip install -r requirements.txt
 
 \textbf{入口}：管理端 → 「系统监控」
 
-\textbf{指标}：请求量、响应耗时、错误数。
+\textbf{指标}：请求量、响应耗时、错误数；AI token 用量（持久化账本，近 14 天按场景/用户/课程分组）。
 
-\textbf{重要说明}：这些指标来自\textbf{内存中的实时计数}，不写数据库、不落日志。这样设计的目的是避免监控本身成为新的性能负担或故障点。\textbf{因此进程重启后计数清零}，它反映的是本次运行期间的情况。
+\textbf{重要说明}：请求类指标来自\textbf{内存中的实时计数}，不写数据库、不落日志，进程重启后清零。\textbf{AI token 用量是例外}：它写入 \texttt{t\_ai\_usage}，重启不丢；只展示上游真实返回的 token，不估算金额。
 
 \textbf{如果需要长期监控}：应接入外部监控系统（如 Prometheus），从应用日志或新增的指标接口采集。
 
@@ -3105,7 +3252,7 @@ pip install -r requirements.txt
 
 \begin{Verbatim}[breaklines=true,breakanywhere=true,fontsize=\small,frame=single,framesep=4pt,rulecolor=\color{codeframe}]
 (1) Neo4j 中该文档的知识图谱（节点与关系）
-(2) SQLite 中该文档的向量
+(2) 关系库中该文档的向量
 (3) 该文档相关的学习记录
 (4) 该文档相关的收藏
 (5) 该文档的题目及其作答记录、题目收藏
@@ -3129,7 +3276,8 @@ pip install -r requirements.txt
 事项 & 说明 \\
 \midrule
 升级前备份 & \textbf{必须先完整备份}（见 7.1） \\
-数据库迁移 & 系统启动时会自动执行幂等的表结构迁移，无需手工操作 \\
+数据库迁移 & 系统启动时由 \textbf{Alembic} 自动执行 \texttt{upgrade head}；旧库（无 \texttt{alembic\_version}）会先对齐结构再自动 stamp。可用 \texttt{cd backend \&\& python -m alembic current} 核对版本 \\
+迁移失败 & 不要手工改 \texttt{alembic\_version}；保留日志与备份，按 6.1 Q7 排查后重试 \\
 依赖版本 & 不要单独升级 \texttt{starlette}（见 6.1 Q2） \\
 回滚 & 若升级失败，用备份回滚；注意 Neo4j 不支持降级恢复 \\
 \bottomrule
@@ -3147,11 +3295,12 @@ pip install -r requirements.txt
 \toprule
 步骤 & 操作 \\
 \midrule
-1 & 确认 Neo4j 已启动 \\
-2 & 确认 \texttt{.env} 配置完整 \\
-3 & 查看后端终端报错 \\
-4 & 参照 6.1 定位具体问题 \\
-5 & 若无法解决，从最近备份恢复 \\
+1 & 确认 MySQL 已启动（\texttt{python scripts/init\_db.py --check}） \\
+2 & 确认 Neo4j 已启动 \\
+3 & 确认 \texttt{.env} 配置完整（含 \texttt{MYSQL\_PASSWORD}） \\
+4 & 查看后端终端报错 \\
+5 & 参照 6.1 定位具体问题 \\
+6 & 若无法解决，从最近备份恢复 \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -3183,20 +3332,22 @@ DeepSeek 不可用 & 无法抽取新文档；问答无法生成回答 & 等待�
 \toprule
 \# & 检查项 & 命令/操作 & 通过 \\
 \midrule
-1 & Neo4j 运行中 & 访问 \texttt{http://localhost:7474} & $\square$ \\
-2 & 后端健康 & \texttt{curl http://localhost:8000/health} & $\square$ \\
-3 & 前端可访问 & 打开 \texttt{http://localhost:5173} & $\square$ \\
-4 & 图谱非空 & Neo4j：\texttt{MATCH (n:KnowledgePoint) RETURN count(n)} & $\square$ \\
-5 & 演示文档已抽取完成 & 课程文档列表显示知识点数 > 0 & $\square$ \\
-6 & \textbf{索引已热身} & 提前对演示文档提一个问题 & $\square$ \\
-7 & 演示账号可登录 & 教师账号与学生账号各登录一次 & $\square$ \\
-8 & 清理测试数据 & 核对课程/文档/题目计数 & $\square$ \\
-9 & 网络通畅 & 能访问 DeepSeek 与 SiliconFlow & $\square$ \\
+1 & MySQL 运行中 & \texttt{cd backend \&\& python scripts/init\_db.py --check} & $\square$ \\
+2 & schema 版本正常 & \texttt{python -m alembic current} → \texttt{0001\_baseline (head)} 或更新版本 & $\square$ \\
+3 & Neo4j 运行中 & 访问 \texttt{http://localhost:7474} & $\square$ \\
+4 & 后端健康 & \texttt{curl http://localhost:8000/health} & $\square$ \\
+5 & 前端可访问 & 打开 \texttt{http://localhost:5173} & $\square$ \\
+6 & 图谱非空 & Neo4j：\texttt{MATCH (n:KnowledgePoint) RETURN count(n)} & $\square$ \\
+7 & 演示文档已抽取完成 & 课程文档列表显示知识点数 > 0 & $\square$ \\
+8 & \textbf{索引已热身} & 提前对演示文档提一个问题 & $\square$ \\
+9 & 演示账号可登录 & 教师账号与学生账号各登录一次 & $\square$ \\
+10 & 清理测试数据 & 核对课程/文档/题目计数 & $\square$ \\
+11 & 网络通畅 & 能访问 DeepSeek 与 SiliconFlow & $\square$ \\
 \bottomrule
 \end{tabularx}
 \end{center}
 \begin{notebox}
-\textbf{第 6 项尤其重要}：提前提问可以把向量索引构建好，避免现场演示时第一次问答耗时过长（见 4.4.4）。
+\textbf{第 8 项尤其重要}：提前提问可以把向量索引构建好，避免现场演示时第一次问答耗时过长（见 4.4.4）。
 
 \end{notebox}
 
@@ -3228,7 +3379,11 @@ DeepSeek 不可用 & 无法抽取新文档；问答无法生成回答 & 等待�
 \texttt{NEO4J\_USER} & $\checkmark$ & \texttt{neo4j} & Neo4j 用户名 \\
 \texttt{NEO4J\_PASSWORD} & $\checkmark$ & — & Neo4j 密码 \\
 \texttt{SECRET\_KEY} & $\checkmark$ & — & JWT 签名密钥，\textbf{必须修改} \\
-\texttt{SQLITE\_DB\_PATH} & $\square$ & \texttt{./data/app.db} & 相对 \texttt{backend/} 目录；建议指向仓库外，避免切分支覆盖本地库 \\
+\texttt{DB\_BACKEND} & $\square$ & \texttt{mysql} & \texttt{mysql}（默认）/ \texttt{sqlite}（零安装回退） \\
+\texttt{MYSQL\_HOST} / \texttt{MYSQL\_PORT} & $\square$ & \texttt{127.0.0.1:3306} & MySQL 地址 \\
+\texttt{MYSQL\_USER} / \texttt{MYSQL\_PASSWORD} & $\square$ & \texttt{root} / 空 & 必须填写实际密码；账号需有建库/建表权限 \\
+\texttt{MYSQL\_DATABASE} & $\square$ & \texttt{kgqa} & 不存在时自动创建 \\
+\texttt{SQLITE\_DB\_PATH} & $\square$ & \texttt{./data/app.db} & 仅 \texttt{DB\_BACKEND=sqlite} 时生效；建议指向仓库外，避免切分支覆盖本地库 \\
 \texttt{UPLOAD\_DIR} & $\square$ & \texttt{./data/uploads} & 相对 \texttt{backend/} 目录 \\
 \texttt{DEFAULT\_ADMIN\_USERNAME} & $\square$ & \texttt{sysadmin} & 管理员引导账号名 \\
 \texttt{DEFAULT\_ADMIN\_PASSWORD} & $\square$ & 随机生成 & \textbf{仅账号不存在时生效} \\
@@ -3254,8 +3409,8 @@ DeepSeek 不可用 & 无法抽取新文档；问答无法生成回答 & 等待�
 \toprule
 模块 & 前缀 \\
 \midrule
-用户认证 & \texttt{/api/auth} \warnmark{} \\
-知识图谱管理 & \texttt{/api/kg} \warnmark{} \\
+用户认证 & \texttt{/api/v1/auth} \\
+知识图谱管理 & \texttt{/api/v1/kg} \\
 课程管理 & \texttt{/api/v1/courses} \\
 课程成员 & \texttt{/api/v1/courses} \\
 课程邀请 & \texttt{/api/v1/invites} \\
@@ -3275,18 +3430,18 @@ DeepSeek 不可用 & 无法抽取新文档；问答无法生成回答 & 等待�
 \bottomrule
 \end{tabularx}
 \end{center}
-\begin{todobox}
-\warnmark{} 标注的 \texttt{/api/auth} 与 \texttt{/api/kg} 两个前缀\textbf{尚未迁移到 \texttt{/api/v1/} 规范下}。前端已按实际路径适配，功能不受影响。建议在后续版本中统一，或在《项目详细方案》中记录为待办。
+\begin{notebox}
+旧的 \texttt{/api/auth} 与 \texttt{/api/kg} 前缀作为 \textbf{deprecated 别名}保留一个版本周期（不进 OpenAPI）；新代码、文档与前端统一使用 \texttt{/api/v1}。
 
 \textbf{健康检查}：\texttt{GET /health} → \texttt{\{"status":"ok"\}}
 
-\end{todobox}
+\end{notebox}
 
 
 \section*{附录 D 测试脚本说明}
 
 \begin{todobox}
-\warnmark{} \textbf{重要提醒：多数验证脚本会真实写入数据库}（真实创建账号、课程与节点），而不是使用隔离的测试库。\textbf{运行前请先备份 \texttt{app.db}}，或在专用环境运行。
+\warnmark{} \textbf{重要提醒：多数 \texttt{backend/test\_*.py} 验证脚本会真实写入数据库}（真实创建账号、课程与节点），而不是使用隔离的测试库。\textbf{运行前请先备份关系库}（MySQL 用 \texttt{mysqldump}，SQLite 复制库文件），或在专用环境运行。\texttt{backend/tests/} 下的 pytest 套件已强制使用临时 SQLite，可安全运行。
 
 \end{todobox}
 

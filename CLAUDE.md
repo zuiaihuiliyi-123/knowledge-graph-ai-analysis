@@ -17,17 +17,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # 后端依赖（唯一依赖清单在 backend/requirements.txt）
 cd backend && pip install -r requirements.txt
 
-# 环境变量（模板 backend/.env.example：LLM_* / EMBEDDING_* / NEO4J_* / SQLITE_DB_PATH / UPLOAD_DIR / SECRET_KEY）
-cp backend/.env.example backend/.env   # 然后编辑填入真实值
+# 环境变量（模板 backend/.env.example：LLM_* / EMBEDDING_* / NEO4J_* / DB_BACKEND / MYSQL_* / SQLITE_DB_PATH / UPLOAD_DIR / SECRET_KEY）
+cp backend/.env.example backend/.env   # 然后编辑填入真实值（默认 MySQL；无 MySQL 时 DB_BACKEND=sqlite）
 
 # 一键启动（仓库根目录；自动检查依赖并启动 Neo4j（可选）+ 后端 + 前端）
 python start.py                  # Windows 也可双击 start.bat
-python start.py --check          # 只检查环境/端口/数据库
+python start.py --check          # 只检查环境/端口/数据库（MySQL 预检为只读）
 python start.py --public         # 对外模式：打包前端并由后端 8000 单端口托管
                                  # （局域网/内网穿透，见 docs/外网访问指南.md）
 
 # 启动后端（在 backend/ 目录下）
 python -m uvicorn app.main:app --reload
+
+# 数据库初始化 / Alembic 版本（在 backend/ 目录下）
+python scripts/init_db.py                 # 备份(SQLite) + 建库 + 迁移 + 引导账号
+python scripts/init_db.py --check         # 只读：后端类型 / 库是否存在 / 当前版本
+python -m alembic current                 # 查看当前 revision
+python -m alembic revision -m "说明"      # 新增 schema 变更（手写，无 ORM 不能用 autogenerate）
 
 # 启动前端（在 frontend-vue/ 目录下；Vite dev server :5173，代理 /api 与 /health 到 :8000）
 npm install && npm run dev
@@ -45,11 +51,12 @@ cd frontend-vue && npm run lint           # ESLint；npm run lint:fix 可自动�
 curl http://localhost:8000/health
 ```
 
-**验证手段**——没有 pytest / jest，但有成体系的替代：
+**验证手段**——`backend/tests/` 有 pytest 套件（235 用例，零外部依赖），另有成体系的手工验证脚本：
 
 | 类型 | 位置 | 说明 |
 |---|---|---|
-| 端到端验证脚本 | `backend/test_*.py` | 自带断言、输出 `通过 N/M`，直接 `python test_xxx.py` 运行。多数会**真写 app.db 与 Neo4j 并自清** |
+| 单元/集成测试 | `backend/tests/` | `python -m pytest backend/tests -q`；conftest 强制 `DB_BACKEND=sqlite` + 临时库，不碰真实 MySQL |
+| 端到端验证脚本 | `backend/test_*.py` | 自带断言、输出 `通过 N/M`，直接 `python test_xxx.py` 运行。多数会**真写关系库与 Neo4j 并自清** |
 | 评测脚本 | `backend/eval_*.py` | 知识抽取准确率 / ANN 对比 / 布隆过滤器等，只读，结果落 `backend/eval_data/*.json` |
 | 前端 e2e | `frontend-vue/tests/*.spec.ts` | Playwright，14 个 spec |
 | 静态检查 | `pyproject.toml` + `frontend-vue/eslint.config.js` | `ruff check .`（Pyflakes + 语法错误）与 `npm run lint`（ESLint error 级） |
@@ -64,26 +71,26 @@ curl http://localhost:8000/health
 
 **数据存储是两套并存**（不是"唯一 Neo4j"）：
 
-- **SQLite** — `backend/data/app.db`，经 [backend/app/core/sql_database.py](backend/app/core/sql_database.py) 的全局单例 `sql_db` 访问。无 ORM、手写 SQL。存用户、课程、课程成员、文档元数据、题库、作答、批改、邀请、个人资料，**以及全部向量**（`t_kp_embedding` / `t_question_embedding`）
+- **关系型库（默认 MySQL，可回退 SQLite）** — 经 [backend/app/core/sql_database.py](backend/app/core/sql_database.py) 的全局单例 `sql_db` 访问。无 ORM、手写 SQL。存用户、课程、课程成员、文档元数据、题库、作答、批改、邀请、个人资料，**以及全部向量**（`t_kp_embedding` / `t_question_embedding`）。表结构由 **Alembic** 管理（`backend/migrations/`）：基线复用 `_SCHEMA_SQL`，旧库启动时自动对齐并 `stamp`；`init_tables()` 负责建库 + 三态分派
 - **Neo4j** — 经 [backend/app/core/database.py](backend/app/core/database.py) 的全局单例 `db` 访问，驱动连接在模块导入时创建。存知识图谱本体
 - 两者**无事务保证**，级联删除必须两侧显式清理（见"已知问题"第 7 条）
 
 **后端**（FastAPI，分层 `api` → `services` → `core`）：
 
 - **两家 LLM 供应商**，都走 `openai` SDK 的 OpenAI 兼容接口：
-  - DeepSeek（`LLM_API_BASE`，`deepseek-chat`）—— 抽取与生成。消费方 `KnowledgeExtractor`（分块抽取实体/关系 JSON）、`QAService`（问答生成）、`GitCommitAnalyzer`（孤岛模块）
+  - DeepSeek（`LLM_API_BASE`，`deepseek-chat`）—— 抽取与生成。消费方 `KnowledgeExtractor`（分块抽取实体/关系 JSON）、`QAService`（问答生成）、融合消歧
   - SiliconFlow（`EMBEDDING_API_BASE`，`BAAI/bge-m3`）—— 向量化。**DeepSeek 没有 embedding 接口，这步无法用 DeepSeek**
 - 图谱模型：节点标签 **`KnowledgePoint`**；MERGE 键 **`(course_id, document_id, name)`**（同课程不同文档的同名知识点互相独立）；`kp_id` 按 (course_id, uuid) 全局唯一，**不是** MERGE key
 - 关系类型是**英文 Cypher 类型**（`PRECEDES` / `CONTAINS` / `RELATED_TO` / `APPLIES_TO`），中文名存在 `relation_type` 属性里（映射见 [database.py:12](backend/app/core/database.py#L12)）。`PathRecommender` 依赖 `PRECEDES` 边做 BFS
-- 鉴权已实现（JWT + `get_current_user`，口令哈希在 [core/security.py](backend/app/core/security.py)）；权限校验走 [core/permissions.py](backend/app/core/permissions.py)，分「课程成员 / 协作教师 / 可访问课程」几档，模块越权检查优先复用它
+- 鉴权已实现（JWT + `get_current_user`，口令哈希在 [core/security.py](backend/app/core/security.py)）；权限校验走 [core/permissions.py](backend/app/core/permissions.py)，分「课程成员 / 协作教师 / 可访问课程」几档，模块越权检查优先复用它。**多租户 MVP**：`t_user/t_course.tenant_id` + [core/tenancy.py](backend/app/core/tenancy.py)，`Permissions.resolve` 与可访问课程/发现/加课/邀请链路按租户过滤；平台管理员 `tenant_id=NULL` 跨租户
 - 主流程：`api/courses.py` 的 upload 端点串起 解析 → 抽取 → 入图；`api/` 其余模块多为薄封装，业务逻辑在 `services/`
-- 路由前缀大部分已统一为 `/api/v1/...`，残留两个未迁移：`/api/auth`、`/api/kg`
+- **路由已全部收口到 `/api/v1/...`**；`/api/auth`、`/api/kg` 仅作为 deprecated 别名保留一版（不进 OpenAPI），新代码只写 `/api/v1`
 
-**RAG 问答**：手写链路，**未使用任何 RAG 框架**（`langchain` / `chromadb` 在 requirements 里但零 import）。链路细节见下节。
+**RAG 问答**：手写链路，**未使用任何 RAG 框架**（`langchain` / `chromadb` 已从 requirements 移除，历史代码从未 import）。链路细节见下节。
 
 **前端**：`frontend-vue/`（Vue3 + Vite + Pinia + Element Plus），约 2.3 万行，是当前唯一前端。Streamlit 原型已从仓库移除。
 
-**孤岛模块**：`services/git_analyzer.py` + `services/git_kg_manager.py`（共 1016 行，约占后端 12.6k 行的 8%）实现 Git 仓库历史分析（git log 解析、LLM commit 语义分析、Neo4j 建模、版本恢复影响评估），但**没有任何 API 路由挂载、前端无界面、计划书未提及**。改这部分前先确认其去留。
+**AI 用量账本**：`t_ai_usage` + [core/usage.py](backend/app/core/usage.py) 记录真实 LLM/Embedding token（ContextVar 携带 user/course，抽取缓存命中不记账）；只记录、不限额，管理端 `/api/v1/admin/usage` 查看。原 Git 孤岛模块已删除，`langchain`/`chromadb` 死依赖已清理。
 
 ## RAG 检索链路（改问答必读）
 

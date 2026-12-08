@@ -73,19 +73,19 @@ curl http://localhost:8000/health
 **后端**（FastAPI，分层 `api` → `services` → `core`）：
 
 - **两家 LLM 供应商**，都走 `openai` SDK 的 OpenAI 兼容接口：
-  - DeepSeek（`LLM_API_BASE`，`deepseek-chat`）—— 抽取与生成。消费方 `KnowledgeExtractor`（分块抽取实体/关系 JSON）、`QAService`（问答生成）、`GitCommitAnalyzer`（孤岛模块）
+  - DeepSeek（`LLM_API_BASE`，`deepseek-chat`）—— 抽取与生成。消费方 `KnowledgeExtractor`（分块抽取实体/关系 JSON）、`QAService`（问答生成）、融合消歧
   - SiliconFlow（`EMBEDDING_API_BASE`，`BAAI/bge-m3`）—— 向量化。**DeepSeek 没有 embedding 接口，这步无法用 DeepSeek**
 - 图谱模型：节点标签 **`KnowledgePoint`**；MERGE 键 **`(course_id, document_id, name)`**（同课程不同文档的同名知识点互相独立）；`kp_id` 按 (course_id, uuid) 全局唯一，**不是** MERGE key
 - 关系类型是**英文 Cypher 类型**（`PRECEDES` / `CONTAINS` / `RELATED_TO` / `APPLIES_TO`），中文名存在 `relation_type` 属性里（映射见 [database.py:12](backend/app/core/database.py#L12)）。`PathRecommender` 依赖 `PRECEDES` 边做 BFS
-- 鉴权已实现（JWT + `get_current_user`，口令哈希在 [core/security.py](backend/app/core/security.py)）；权限校验走 [core/permissions.py](backend/app/core/permissions.py)，分「课程成员 / 协作教师 / 可访问课程」几档，模块越权检查优先复用它
+- 鉴权已实现（JWT + `get_current_user`，口令哈希在 [core/security.py](backend/app/core/security.py)）；权限校验走 [core/permissions.py](backend/app/core/permissions.py)，分「课程成员 / 协作教师 / 可访问课程」几档，模块越权检查优先复用它。**多租户 MVP**：`t_user/t_course.tenant_id` + [core/tenancy.py](backend/app/core/tenancy.py)，`Permissions.resolve` 与可访问课程/发现/加课/邀请链路按租户过滤；平台管理员 `tenant_id=NULL` 跨租户
 - 主流程：`api/courses.py` 的 upload 端点串起 解析 → 抽取 → 入图；`api/` 其余模块多为薄封装，业务逻辑在 `services/`
-- 路由前缀大部分已统一为 `/api/v1/...`，残留两个未迁移：`/api/auth`、`/api/kg`
+- **路由已全部收口到 `/api/v1/...`**；`/api/auth`、`/api/kg` 仅作为 deprecated 别名保留一版（不进 OpenAPI），新代码只写 `/api/v1`
 
-**RAG 问答**：手写链路，**未使用任何 RAG 框架**（`langchain` / `chromadb` 在 requirements 里但零 import）。链路细节见下节。
+**RAG 问答**：手写链路，**未使用任何 RAG 框架**（`langchain` / `chromadb` 已从 requirements 移除，历史代码从未 import）。链路细节见下节。
 
 **前端**：`frontend-vue/`（Vue3 + Vite + Pinia + Element Plus），约 2.3 万行，是当前唯一前端。Streamlit 原型已从仓库移除。
 
-**孤岛模块**：`services/git_analyzer.py` + `services/git_kg_manager.py`（共 1016 行，约占后端 12.6k 行的 8%）实现 Git 仓库历史分析（git log 解析、LLM commit 语义分析、Neo4j 建模、版本恢复影响评估），但**没有任何 API 路由挂载、前端无界面、计划书未提及**。改这部分前先确认其去留。
+**AI 用量账本**：`t_ai_usage` + [core/usage.py](backend/app/core/usage.py) 记录真实 LLM/Embedding token（ContextVar 携带 user/course，抽取缓存命中不记账）；只记录、不限额，管理端 `/api/v1/admin/usage` 查看。原 Git 孤岛模块已删除，`langchain`/`chromadb` 死依赖已清理。
 
 ## RAG 检索链路（改问答必读）
 
