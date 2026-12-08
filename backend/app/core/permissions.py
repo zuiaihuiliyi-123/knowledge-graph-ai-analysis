@@ -25,6 +25,7 @@ documents.py 的 _CONTENT_ERROR_STATUS 已把 4003 映射为 HTTP 403，因此�
     无关系                            ❌        ❌      ❌
 """
 from .sql_database import course_is_visible, sql_db
+from .tenancy import tenant_allows
 
 # 用户与课程的关系（由 resolve 推导，供路由与前端展示）
 REL_OWNER = "OWNER"                    # 课程创建者（teacher_id 本人）
@@ -104,6 +105,11 @@ class Permissions:
         if row is None:
             return Permissions._deny(2001, f"课程不存在: course_id={cid}")
 
+        # 租户隔离：跨租户一律按「课程不存在」处理，避免枚举其他学校的课程。
+        # 平台管理员 tenant_id=NULL，tenant_allows 直接放行。
+        if not tenant_allows(user, row):
+            return Permissions._deny(2001, f"课程不存在: course_id={cid}")
+
         member = None
         if row.get("member_status"):
             member = {
@@ -148,7 +154,8 @@ class Permissions:
         用于「未指定课程」的读取接口收敛范围（问答 / 学习路径 / 数据总览），
         避免 course_id 缺省时退化成全库扫描。
         """
-        return sql_db.list_accessible_course_ids(user["user_id"], user.get("role", ""))
+        return sql_db.list_accessible_course_ids(
+            user["user_id"], user.get("role", ""), tenant_id=user.get("tenant_id"))
 
     # ---------- 三档校验 ----------
 

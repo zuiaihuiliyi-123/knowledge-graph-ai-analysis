@@ -22,7 +22,9 @@ from ..schemas.auth import (
     DeactivateAccount,
 )
 
-router = APIRouter(prefix="/api/auth", tags=["用户认证"])
+# 无前缀基础路由：canonical 与 legacy 两套前缀在文件末尾分别挂载。
+# 不用 301/302 重定向：登录/注册是 POST，重定向会丢请求体。
+_auth = APIRouter()
 
 # 登录失败限流（进程内实现，单 worker 足够；多 worker 部署可换成 Redis）。
 # 目的不是完美的防暴力破解，而是把「在线撞库」的成本从「无限次」提高到「10 分钟 8 次」。
@@ -96,7 +98,7 @@ def _reply(result: dict) -> dict:
     return error(result["code"], result["message"])
 
 
-@router.post("/register")
+@_auth.post("/register")
 def register(user: UserRegister):
     """用户注册。
 
@@ -115,7 +117,7 @@ def register(user: UserRegister):
     ))
 
 
-@router.post("/login")
+@_auth.post("/login")
 def login(user: UserLogin, request: Request):
     """用户登录，成功返回 JWT。连续失败 8 次锁定 10 分钟（按用户名 + 直连 IP）。"""
     login_key = _login_key(user.username, request)
@@ -144,20 +146,28 @@ def login(user: UserLogin, request: Request):
     return _reply(result)
 
 
-@router.post("/change-password")
+@_auth.post("/change-password")
 def change_password(body: ChangePassword, current_user: dict = Depends(get_current_user)):
     """修改当前登录用户密码（校验原密码；仅本人）"""
     return _reply(AuthService.change_password(
         current_user["user_id"], body.old_password, body.new_password))
 
 
-@router.post("/logout")
+@_auth.post("/logout")
 def logout(current_user: dict = Depends(get_current_user)):
     """登出：递增 token_version，使该用户已签发的全部 token 立即失效。"""
     return _reply(AuthService.logout(current_user["user_id"]))
 
 
-@router.post("/deactivate")
+@_auth.post("/deactivate")
 def deactivate_account(body: DeactivateAccount, current_user: dict = Depends(get_current_user)):
     """注销（停用）当前登录账号：校验密码后置 is_active=0，仅本人可操作"""
     return _reply(AuthService.deactivate(current_user["user_id"], body.password))
+
+
+# canonical：/api/v1/auth/*；旧 /api/auth/* 保留一版，标记 deprecated 且不进 OpenAPI。
+router = APIRouter(prefix="/api/v1/auth", tags=["用户认证"])
+router.include_router(_auth)
+
+legacy_router = APIRouter(prefix="/api/auth", tags=["用户认证（已废弃）"])
+legacy_router.include_router(_auth, deprecated=True, include_in_schema=False)

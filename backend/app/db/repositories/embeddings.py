@@ -79,12 +79,15 @@ class EmbeddingsMixin:
         return {r["model"] for r in rows}
 
 
-    def delete_kp_embeddings(self, course_id: int, document_id, kp_ids) -> int:
+    def delete_kp_embeddings(self, course_id: int, document_id, kp_ids,
+                             conn=None) -> int:
         """按 kp_id 精确删除向量行，返回删除条数（增量同步专用）。
 
         为什么需要它：`delete_embeddings_by_document` 是「整篇清空再重建」；
         教师只改/删一两个知识点、或融合 apply/revoke 只让少数节点进出时，
         整篇重建会重新调用一次外部 embedding API（69 条向量 ≈ 一次真实计费请求）。
+
+        conn 传入时只用不提交，供调用方把「删向量 + 同步 t_kp_text」并入同一事务。
         """
         ids = [str(k) for k in (kp_ids or []) if k]
         if not ids:
@@ -92,8 +95,11 @@ class EmbeddingsMixin:
         placeholders = ",".join("?" * len(ids))
         sql = ("DELETE FROM t_kp_embedding "
                f"WHERE course_id = ? AND document_id = ? AND kp_id IN ({placeholders})")
+        params = (course_id, document_id, *ids)
+        if conn is not None:
+            return conn.execute(sql, params).rowcount
         with self._connect() as c:
-            cur = c.execute(sql, (course_id, document_id, *ids))
+            cur = c.execute(sql, params)
             c.commit()
             return cur.rowcount
 

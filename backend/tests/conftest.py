@@ -33,6 +33,10 @@ def _cleanup_stale_test_dirs():
             shutil.rmtree(p, ignore_errors=True)
     for p in backend_dir.glob("pytest-of-*"):
         shutil.rmtree(p, ignore_errors=True)
+# 测试套件始终跑隔离的临时 SQLite（强制覆盖 shell/.env）。本地 .env 若配置
+# DB_BACKEND=mysql，会被 config.load_dotenv 继承，导致单测连真实 MySQL、
+# 集成测试往线上库写数据。这里必须在任何 app.* 导入之前钉死。
+os.environ["DB_BACKEND"] = "sqlite"
 os.environ.setdefault("SQLITE_DB_PATH", str(_TEST_ROOT / "app.db"))
 os.environ.setdefault("BACKUP_DIR", str(_TEST_ROOT / "backup"))
 os.environ.setdefault("EXTRACT_CACHE_DIR", str(_TEST_ROOT / "extract_cache"))
@@ -90,11 +94,11 @@ def auth_helpers(client):
             body = {"username": username, "password": password, "role": role}
             if invite is not None:
                 body["teacher_invite_code"] = invite
-            return client.post("/api/auth/register", json=body)
+            return client.post("/api/v1/auth/register", json=body)
 
         @staticmethod
         def login(username, password="pass1234"):
-            return client.post("/api/auth/login",
+            return client.post("/api/v1/auth/login",
                                json={"username": username, "password": password})
 
         @staticmethod

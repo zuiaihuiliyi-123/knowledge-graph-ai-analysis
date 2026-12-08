@@ -29,6 +29,41 @@ class KnowledgeGraphManager:
     """知识图谱管理器"""
 
     @staticmethod
+    def _sync_kp_edit(course_id, document_id, kp_ids, item=None, deleted=False) -> None:
+        """单条知识点的向量/文本缓存同步（行级失效）。
+
+        只删除/重建目标 kp 的行：其余知识点向量保留，下一次问答 `sync_index`
+        只会对差集调用 embedding API，避免「改一个知识点 → 整文档重算」。
+
+        失败时退化为整文档失效：宁可多嵌一次，也不能留下「图已更新、向量还是旧文本」
+        且 kp_id 集合未变（sync_index 发现不了）的静默错误。
+        """
+        cid = int(course_id)
+        ids = [str(k) for k in (kp_ids or []) if k]
+        try:
+            with sql_db._connect() as conn:
+                if ids:
+                    sql_db.delete_kp_embeddings(cid, document_id, ids, conn=conn)
+                if deleted:
+                    sql_db.delete_kp_text(cid, ids, conn=conn)
+                elif item and item.get("kp_id"):
+                    sql_db.upsert_kp_text_batch(cid, [item], conn=conn)
+                conn.commit()
+        except Exception:  # noqa: BLE001 - 行级失效失败必须兜底
+            _logger.exception("知识点行级失效失败，退化为文档级失效")
+            try:
+                sql_db.delete_embeddings_by_document(cid, document_id)
+            except Exception:  # noqa: BLE001
+                _logger.exception("文档级失效也失败")
+
+        # 进程内矩阵按文档整篇重载；这不会调用外部 embedding API
+        try:
+            from .vector_index import vector_index
+            vector_index.invalidate(kind="kp", course_id=cid)
+        except Exception:  # noqa: BLE001 - 缓存失效失败只影响下一次读取，不应阻断编辑
+            _logger.warning("向量缓存失效失败（不影响写入）", exc_info=True)
+
+    @staticmethod
     def build_graph(course_id, document_id, entities: List[dict], relations: List[dict]) -> dict:
         """
         根据提取的实体和关系构建文档级知识图谱（对齐规划文档：KnowledgePoint 节点 + 英文关系类型）。
@@ -337,9 +372,16 @@ class KnowledgeGraphManager:
             properties={"confidence": 1.0, "is_manual": bool(is_manual)},
         )
         kp_id = recs[0]["kp_id"] if recs else None
-        # 节点变更后使向量索引失效，下次问答时懒重建（Phase 8C 起按文档失效）
-        sql_db.delete_embeddings_by_document(int(course_id), document_id)
-        return {"kp_id": kp_id, "name": name, "category": category}
+        # 只同步新增的这一条：其余知识点向量不受影响（下次问答补这一条即可）
+        KnowledgeGraphManager._sync_kp_edit(
+            course_id, document_id, [kp_id] if kp_id else [],
+            item={
+                "kp_id": kp_id, "document_id": document_id, "name": name,
+                "category": category, "description": description,
+            },
+        )
+        return {"kp_id": kp_id, "name": name, "category": category,
+                "description": description}
 
     @staticmethod
     def update_node(course_id: str, document_id, kp_id: str, name: str = None,
@@ -381,7 +423,17 @@ class KnowledgeGraphManager:
             "SET n += $props RETURN n.name AS name, n.category AS category",
             {"kp_id": kp_id, "cid": course_id, "did": document_id, "props": props},
         )
-        sql_db.delete_embeddings_by_document(int(course_id), document_id)
+        # 只失效这一个知识点的向量与文本缓存，其他知识点保留
+        final_name = props.get("name", old.get("name") or "")
+        final_category = props.get("category", old.get("category") or "")
+        final_description = props.get("description", old.get("description") or "")
+        KnowledgeGraphManager._sync_kp_edit(
+            course_id, document_id, [kp_id],
+            item={
+                "kp_id": kp_id, "document_id": document_id, "name": final_name,
+                "category": final_category, "description": final_description,
+            },
+        )
         return {"kp_id": kp_id, "updated": True, **props}
 
     @staticmethod
@@ -395,7 +447,9 @@ class KnowledgeGraphManager:
         cnt = recs[0]["cnt"] if recs else 0
         if cnt == 0:
             raise ValueError(f"知识点不存在: {kp_id}")
-        sql_db.delete_embeddings_by_document(int(course_id), document_id)
+        # 只删除该 kp 的向量与文本缓存，保留同文档其他知识点
+        KnowledgeGraphManager._sync_kp_edit(
+            course_id, document_id, [kp_id], deleted=True)
         # 级联清理：节点删除后该 kp_id 失效，旧收藏/学习记录会成孤儿
         # （前端「共收藏 N 个」计数照算、列表却匹配不到节点）。按 kp_id 收口。
         sql_db.delete_favorites_by_kp(int(course_id), document_id, kp_id)

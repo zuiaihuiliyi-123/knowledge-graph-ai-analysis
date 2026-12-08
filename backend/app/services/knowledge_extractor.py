@@ -10,6 +10,7 @@ from typing import List
 from openai import OpenAI
 from ..core.config import settings
 from ..core.database import VALID_RELATION_TYPES
+from ..core.usage import record_usage
 from ..utils.text_processor import chunk_text_for_llm
 from . import extraction_cache
 from . import extraction_diagnostics as diagnostics
@@ -684,6 +685,9 @@ class KnowledgeExtractor:
                 error_type, message, retryable = _classify_extraction_error(e)
                 _logger.warning("抽取请求失败: type=%s %s", error_type, message)
                 return _error_result(error_type, message, retryable)
+
+        # 真实请求已发生才记账；上面的缓存命中路径不会到这里。
+        record_usage("llm", response, operation="extraction", model=settings.LLM_MODEL)
 
         try:
             choice = response.choices[0]

@@ -238,8 +238,10 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 # 注册路由
 app.include_router(auth.router)
+app.include_router(auth.legacy_router)
 app.include_router(courses.router)
 app.include_router(knowledge_graph.router)
+app.include_router(knowledge_graph.legacy_router)
 app.include_router(qa.router)
 app.include_router(learning_path.router)
 app.include_router(learning.router)

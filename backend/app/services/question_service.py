@@ -18,9 +18,11 @@ import json
 
 from ..core.database import db
 from ..core.permissions import Permissions
+from ..core.tenancy import tenant_allows
 from ..core.sql_database import (
     AUTO_GRADE_TYPES, MANUAL_GRADE_TYPES, sql_db,
 )
+from ..core.usage import track_usage
 from .question_recommender import (
     QuestionRecommender, VALID_MODES as VALID_RECOMMEND_MODES,
 )
@@ -385,6 +387,10 @@ def _course_for_teacher(course_id: int, user_id: int) -> tuple:
     """课程归属校验：返回 (course, error_dict)；通过时 error_dict 为 None"""
     course = sql_db.get_course(course_id)
     if course is None:
+        return None, {"ok": False, "code": 2001, "message": f"课程不存在: course_id={course_id}"}
+    # 租户隔离：题库/批改入口在教师归属判定之前先拦跨租户
+    account = sql_db.get_user_by_id(user_id) or {}
+    if not tenant_allows(account, course):
         return None, {"ok": False, "code": 2001, "message": f"课程不存在: course_id={course_id}"}
     if course["teacher_id"] != user_id:
         member = sql_db.get_membership(course_id, user_id)
@@ -932,11 +938,13 @@ class QuestionService:
             threshold = float(apply_threshold)
         except (TypeError, ValueError):
             threshold = 0.6
-        return label_questions(
-            course_id, document_id=did, question_ids=question_ids,
-            only_missing=bool(only_missing), apply=bool(apply), top_k=top_k,
-            apply_threshold=min(max(threshold, 0.0), 1.0),
-        )
+        with track_usage("question_labeling", user_id=user_id, course_id=course_id,
+                         document_id=did, source="api"):
+            return label_questions(
+                course_id, document_id=did, question_ids=question_ids,
+                only_missing=bool(only_missing), apply=bool(apply), top_k=top_k,
+                apply_threshold=min(max(threshold, 0.0), 1.0),
+            )
 
     @staticmethod
     async def import_preview(user_id: int, course_id: int, document_id, max_questions=None) -> dict:

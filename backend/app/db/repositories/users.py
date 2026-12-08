@@ -12,17 +12,20 @@ class UsersMixin:
     # ---------- 用户 ----------
 
     def create_user(self, username: str, password_hash: str, role: str = "student",
-                    display_name: str = None, email: str = None) -> int:
+                    display_name: str = None, email: str = None,
+                    tenant_id: int | None = 1) -> int:
         return self._execute(
-            "INSERT INTO t_user (username, password_hash, role, display_name, email) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (username, password_hash, role, display_name, email),
+            "INSERT INTO t_user "
+            "(username, password_hash, role, display_name, email, tenant_id) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (username, password_hash, role, display_name, email, tenant_id),
         )
 
 
     def create_user_releasing_inactive(self, username: str, password_hash: str,
                                        role: str = "student", display_name: str = None,
-                                       email: str = None) -> int | None:
+                                       email: str = None,
+                                       tenant_id: int | None = 1) -> int | None:
         """注册新账号；同名旧账号若已注销（is_active=0），先归档其用户名再插入。
 
         背景：注销是软停用（保留 user_id 与全部历史数据），但 `username` 有 UNIQUE
@@ -60,9 +63,10 @@ class UsersMixin:
                         (archived, _now(), row["user_id"]),
                     )
                 cur = conn.execute(
-                    "INSERT INTO t_user (username, password_hash, role, display_name, email) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (username, password_hash, role, display_name, email),
+                    "INSERT INTO t_user "
+                    "(username, password_hash, role, display_name, email, tenant_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (username, password_hash, role, display_name, email, tenant_id),
                 )
                 conn.commit()
                 return cur.lastrowid
@@ -70,6 +74,14 @@ class UsersMixin:
                 # 并发插入同名账号（BEGIN IMMEDIATE 已挡住正常路径，这里兜底外部写入）
                 conn.rollback()
                 return None
+
+
+    def set_user_tenant(self, user_id: int, tenant_id) -> int:
+        """调整用户租户；role 提升为 admin 时置 NULL（平台管理员）。"""
+        return self._execute(
+            "UPDATE t_user SET tenant_id = ? WHERE user_id = ?",
+            (tenant_id, user_id),
+        )
 
 
     def get_user_by_username(self, username: str) -> dict:

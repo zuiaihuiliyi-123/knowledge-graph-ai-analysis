@@ -142,6 +142,34 @@
       </div>
     </el-card>
 
+    <!-- AI 用量 -->
+    <el-card class="page-card" shadow="never">
+      <template #header>
+        <div class="card-header">
+          <span class="ch-title">AI 用量（近 14 天）</span>
+          <span class="ch-sub">只记录真实上报的 token，不估算金额；未上报调用单独计数</span>
+        </div>
+      </template>
+      <div class="metric-row">
+        <MetricTile label="调用次数" :value="usageTotals.calls ?? 0"
+                    :icon="MagicStick" tone="violet" />
+        <MetricTile label="总 token" :value="usageTotals.total_tokens ?? 0"
+                    :icon="Connection" tone="blue" />
+        <MetricTile label="未上报调用" :value="usageTotals.unreported ?? 0"
+                    :icon="WarningFilled" tone="amber" hint="上游未返回 usage" />
+      </div>
+      <el-table :data="usageGroups" size="small">
+        <el-table-column prop="label" label="场景" min-width="180" />
+        <el-table-column label="调用" width="100">
+          <template #default="{ row }"><span class="num">{{ row.calls }}</span></template>
+        </el-table-column>
+        <el-table-column label="token" width="140">
+          <template #default="{ row }"><span class="num">{{ row.tokens }}</span></template>
+        </el-table-column>
+        <template #empty><div class="empty-line">暂无用量记录（发生真实 LLM / Embedding 调用后才会写入）</div></template>
+      </el-table>
+    </el-card>
+
     <!-- 资源统计 -->
     <div class="two-col">
       <el-card class="page-card" shadow="never">
@@ -222,6 +250,8 @@ const extraction = ref({})
 const docStatus = ref({})
 const counts = ref({})
 const tableRows = ref([])
+const usageTotals = ref({})
+const usageGroups = ref([])
 
 const req = computed(() => ({
   total: metrics.value.requests?.total ?? 0,
@@ -275,7 +305,10 @@ function fmtUptime(sec) {
 async function load() {
   loading.value = true
   try {
-    const data = await api.adminSystem()
+    const [data, usageData] = await Promise.all([
+      api.adminSystem(),
+      api.adminUsage({ days: 14, group_by: 'operation' }),
+    ])
     components.value = data.components || []
     metrics.value = data.metrics || { requests: {}, llm: {} }
     topPaths.value = data.metrics?.top_paths || []
@@ -283,6 +316,8 @@ async function load() {
     docStatus.value = data.document_status || {}
     counts.value = data.counts || {}
     tableRows.value = data.table_rows || []
+    usageTotals.value = usageData?.totals || {}
+    usageGroups.value = usageData?.groups || []
   } catch (e) {
     ElMessage.error(e?.message || '系统状态检测失败')
   } finally {

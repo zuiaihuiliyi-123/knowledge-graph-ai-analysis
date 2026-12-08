@@ -43,6 +43,7 @@ def create_course(body: CourseCreate, current_user: dict = Depends(require_teach
         course_code=body.course_code, description=body.description,
         join_mode=body.join_mode, organization=body.organization,
         category=body.category, cover=body.cover, is_public=body.is_public,
+        tenant_id=current_user.get("tenant_id"),
     )
     return success(result["data"]) if result["ok"] else error(result["code"], result["message"])
 
@@ -100,7 +101,8 @@ def list_courses(
     course_ids = Permissions.allowed_course_ids(current_user)
     result = CourseService.list_courses(page, page_size, scoped_teacher_id, keyword,
                                         course_ids=course_ids, category=category,
-                                        viewer=current_user)
+                                        viewer=current_user,
+                                        tenant_id=current_user.get("tenant_id"))
     return success(result["data"]) if result["ok"] else error(result["code"], result["message"])
 
 

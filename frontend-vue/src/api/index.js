@@ -10,14 +10,14 @@ import request from './request'
  * 不传 `options` 时行为与之前完全一致。
  */
 export const api = {
-  // ---- 用户认证（对齐后端 /api/auth，注意路由无 /v1 版本号） ----
-  login: (data) => request.post('/api/auth/login', data),
-  register: (data) => request.post('/api/auth/register', data),
-  changePassword: (data) => request.post('/api/auth/change-password', data),
+  // ---- 用户认证（后端 canonical：/api/v1/auth；旧 /api/auth 仅保留兼容别名） ----
+  login: (data) => request.post('/api/v1/auth/login', data),
+  register: (data) => request.post('/api/v1/auth/register', data),
+  changePassword: (data) => request.post('/api/v1/auth/change-password', data),
   /** 登出：后端递增 token_version，使已签发 token 全部失效 */
-  logout: () => request.post('/api/auth/logout'),
+  logout: () => request.post('/api/v1/auth/logout'),
   /** 注销账号（软停用：置 is_active=0，需校验当前密码） */
-  deactivateAccount: (data) => request.post('/api/auth/deactivate', data),
+  deactivateAccount: (data) => request.post('/api/v1/auth/deactivate', data),
 
   // ---- 健康检查 ----
   health: () => request.get('/health'),
@@ -156,8 +156,8 @@ export const api = {
     }),
 
   // ---- 图谱统计 ----
-  getStats: () => request.get('/api/kg/stats'),
-  getAllGraphs: () => request.get('/api/kg/all'),
+  getStats: () => request.get('/api/v1/kg/stats'),
+  getAllGraphs: () => request.get('/api/v1/kg/all'),
 
   // ---- 数据总览 ----
   /** 全局统计：课程/用户/文档/知识点/关系 + 每课程概览 + 类别/关系分布 */
@@ -405,6 +405,8 @@ export const api = {
 
   /** 系统监控：组件真实状态 + 运行指标 + 库表行数 */
   adminSystem: () => request.get('/api/v1/admin/system'),
+  /** AI token 用量（只记录，不限额；可按 operation/user/course 分组） */
+  adminUsage: (params = {}) => request.get('/api/v1/admin/usage', { params }),
   /** 审计日志查询 */
   adminAuditLogs: (params = {}) => request.get('/api/v1/admin/audit-logs', { params }),
 }

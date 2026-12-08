@@ -28,6 +28,9 @@ security = HTTPBearer(auto_error=False)
 # 首次登录强制改密期间仍允许访问的端点（改密本身、注销、个人资料、邀请预览/接受）。
 # 路径按前缀匹配，覆盖 /api/v1/profile 及其子路径。
 _MUST_CHANGE_ALLOWED_PREFIXES = (
+    "/api/v1/auth/change-password",
+    "/api/v1/auth/deactivate",
+    # legacy 别名仍放行：旧前端/脚本在改密期间调用旧路径时不能被 403 卡死
     "/api/auth/change-password",
     "/api/auth/deactivate",
     "/api/v1/profile",
@@ -95,6 +98,8 @@ def get_current_user(
         # 角色取库内值而非 JWT 值：降级（teacher -> student）随缓存 TTL 收敛，
         # 避免「旧 token 仍是教师」继续通过 require_teacher。
         "role": state["role"] or payload.get("role", ""),
+        # NULL = 平台管理员（跨租户）
+        "tenant_id": state.get("tenant_id"),
     }
 
 

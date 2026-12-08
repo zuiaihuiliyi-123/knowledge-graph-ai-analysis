@@ -18,6 +18,7 @@
 import json
 import logging
 
+from ...core.usage import record_usage
 from . import fusion_config
 
 _logger = logging.getLogger(__name__)
@@ -264,6 +265,8 @@ class LlmDisambiguator(Disambiguator):
                         max_tokens=300,
                         timeout=self._timeout,
                     )
+                    record_usage("llm", resp, operation="fusion_disambiguation",
+                                 model=self._model)
                 content = (resp.choices[0].message.content or "").strip()
                 return validate_verdict(parse_strict_json(content))
             except Exception as e:  # noqa: BLE001 - 一切异常都必须降级为 UNCERTAIN

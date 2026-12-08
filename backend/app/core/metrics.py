@@ -38,7 +38,6 @@ UNTRACKED_LLM_SCOPES = (
     "知识抽取（knowledge_extractor）",
     "试题文档导入（question_extractor）",
     "知识点关系补全（relation_completion）",
-    "Git 历史分析（git_analyzer）",
     "向量化（embedding，走 Embedding 接口而非 LLM）",
 )
 

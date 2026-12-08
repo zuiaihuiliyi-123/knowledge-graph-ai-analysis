@@ -20,6 +20,7 @@ from ..core.config import settings
 from ..core.database import db
 from ..core.metrics import track_llm_call
 from ..core.sql_database import sql_db
+from ..core.usage import current_usage, record_usage
 from .embedding import EmbeddingClient, KnowledgeEmbedder
 from .fusion.rag_bridge import RagFusionView
 from .vector_index import vector_index
@@ -440,6 +441,7 @@ class QAService:
                     max_tokens=1024,
                     timeout=settings.QA_TIMEOUT,
                 )
+                record_usage("llm", response, operation="qa", model=settings.LLM_MODEL)
             answer = response.choices[0].message.content.strip()
         except Exception as e:
             # 对外只返回固定文案，避免把上游 API 地址/模型名/服务器路径暴露给终端用户；
@@ -505,13 +507,14 @@ class QAService:
                 # 事件循环已关闭（服务停止）：没有人再消费了
                 pass
 
-        def _produce() -> None:
+        def _produce(usage_ctx) -> None:
             """后台线程：消费 openai 同步流，逐块投递给事件循环（禁止在此使用 asyncio API）。"""
             stream = None
             finish_reason = None
+            stream_usage = None
             try:
                 with track_llm_call("qa_stream"):
-                    stream = self.client.chat.completions.create(
+                    kwargs = dict(
                         model=settings.LLM_MODEL,
                         messages=[
                             {"role": "system",
@@ -523,8 +526,21 @@ class QAService:
                         timeout=settings.QA_TIMEOUT,
                         stream=True,
                     )
+                    if settings.LLM_STREAM_INCLUDE_USAGE:
+                        kwargs["stream_options"] = {"include_usage": True}
+                    try:
+                        stream = self.client.chat.completions.create(**kwargs)
+                    except Exception as exc:  # noqa: BLE001
+                        if "stream_options" not in kwargs:
+                            raise
+                        # 个别 OpenAI 兼容供应商不认识 stream_options：去掉重试一次
+                        _logger.warning("上游不支持 stream_options，回退无 usage 的流式请求: %s", exc)
+                        kwargs.pop("stream_options", None)
+                        stream = self.client.chat.completions.create(**kwargs)
                     holder["stream"] = stream
                     for chunk in stream:
+                        if getattr(chunk, "usage", None) is not None:
+                            stream_usage = chunk.usage
                         if stop.is_set():
                             break
                         choices = getattr(chunk, "choices", None) or []
@@ -540,9 +556,19 @@ class QAService:
                 _logger.warning("流式问答失败: %s", e)
                 _emit("error", str(e))
             finally:
+                # 上游未返回 usage 时如实标 reported=0，不伪造 token
+                record_usage(
+                    "llm", stream_usage, operation="qa_stream",
+                    model=settings.LLM_MODEL,
+                    reported=1 if stream_usage is not None else 0,
+                    ctx=usage_ctx,
+                )
                 _close_quietly(stream)
 
-        threading.Thread(target=_produce, daemon=True, name="qa-stream").start()
+        # 新线程不会自动继承 contextvars：在启动前取一次请求上下文
+        usage_ctx = current_usage()
+        threading.Thread(target=_produce, args=(usage_ctx,),
+                         daemon=True, name="qa-stream").start()
 
         parts: List[str] = []
         try:

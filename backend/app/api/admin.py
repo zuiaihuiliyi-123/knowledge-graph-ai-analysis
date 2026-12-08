@@ -45,6 +45,13 @@ def admin_dashboard(days: int = 14, admin: dict = Depends(require_admin)):
     return _reply(AdminService.dashboard(days=days))
 
 
+@router.get("/usage")
+def admin_usage(days: int = 14, group_by: str = "operation",
+                admin: dict = Depends(require_admin)):
+    """AI token 用量：总量 + 按场景/用户/课程分组 + 最近调用（只记录，不限额）"""
+    return _reply(AdminService.usage_stats(days=days, group_by=group_by))
+
+
 @router.get("/options")
 def admin_options(admin: dict = Depends(require_admin)):
     """筛选下拉的可选项（教师列表 + 全平台课程）。

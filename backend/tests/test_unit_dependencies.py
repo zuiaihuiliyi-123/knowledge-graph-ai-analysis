@@ -34,7 +34,7 @@ def _creds(token):
 
 def _state(**over):
     base = {"is_active": 1, "username": "u42", "role": "teacher",
-            "token_version": 0, "must_change_password": 0}
+            "token_version": 0, "must_change_password": 0, "tenant_id": 1}
     base.update(over)
     return base
 
@@ -62,7 +62,8 @@ class TestGetCurrentUser:
     def test_valid_token_returns_user(self, monkeypatch):
         _patch_state(monkeypatch, _state())
         user = dep.get_current_user(_request(), _creds(_token()))
-        assert user == {"user_id": 42, "username": "u42", "role": "teacher"}
+        assert user == {"user_id": 42, "username": "u42", "role": "teacher",
+                        "tenant_id": 1}
 
     def test_no_credentials_401(self):
         with pytest.raises(HTTPException) as e:
@@ -117,9 +118,13 @@ class TestGetCurrentUser:
         assert e.value.status_code == 403
         assert "修改初始密码" in e.value.detail
 
-    def test_must_change_password_allows_whitelist(self, monkeypatch):
+    @pytest.mark.parametrize("path", [
+        "/api/v1/auth/change-password",
+        "/api/auth/change-password",          # legacy 别名仍应放行
+    ])
+    def test_must_change_password_allows_whitelist(self, monkeypatch, path):
         _patch_state(monkeypatch, _state(must_change_password=1))
-        user = dep.get_current_user(_request("/api/auth/change-password"), _creds(_token()))
+        user = dep.get_current_user(_request(path), _creds(_token()))
         assert user["user_id"] == 42
 
     def test_role_comes_from_db_not_jwt(self, monkeypatch):

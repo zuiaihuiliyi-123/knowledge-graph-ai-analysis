@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Request
 
 from ..core.dependencies import require_admin
 from ..core.response import success, error
+from ..core.usage import track_usage
 from ..services.fusion.fusion_admin import FusionAdminService
 from ..schemas.fusion import (
     ScanBody,
@@ -85,8 +86,11 @@ async def get_candidate(candidate_id: int, admin: dict = Depends(require_admin))
 async def scan_candidates(body: ScanBody, request: Request,
                           admin: dict = Depends(require_admin)):
     """扫描候选。persist=false（默认）时零写入、不审计。"""
-    return _reply(await FusionAdminService.scan(
-        body.course_id, body.document_id, body.persist, body.use_llm, admin, request))
+    with track_usage("fusion_disambiguation", user_id=admin["user_id"],
+                     course_id=body.course_id, document_id=body.document_id,
+                     source="api"):
+        return _reply(await FusionAdminService.scan(
+            body.course_id, body.document_id, body.persist, body.use_llm, admin, request))
 
 
 @router.post("/candidates/{candidate_id}/review")

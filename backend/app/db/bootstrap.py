@@ -93,6 +93,8 @@ class BootstrapMixin:
             username=DEFAULT_ADMIN_USERNAME,
             password_hash=hash_password(password),
             role="admin", display_name="系统管理员",
+            # 平台管理员：tenant_id=NULL 表示跨租户治理
+            tenant_id=None,
         )
         if generated:
             # 随机密码是打印在日志里的，日志可能被留存/转发，故首次登录强制改密。

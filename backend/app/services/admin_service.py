@@ -446,6 +446,11 @@ class AdminService:
                 return guard
 
         sql_db.set_user_role(user_id, role)
+        # 平台管理员语义：tenant_id=NULL 表示跨租户治理；降回教师/学生时回到默认租户
+        if role == "admin" and target.get("tenant_id") is not None:
+            sql_db.set_user_tenant(user_id, None)
+        elif role != "admin" and target.get("tenant_id") is None:
+            sql_db.set_user_tenant(user_id, 1)
         # 教师成员行是「加入课程时的角色快照」，不会随账号角色自动变化。
         # 降级后必须同步回收，否则成员列表仍显示协作教师，前端也会按教师入口渲染。
         # 权限判定侧另有一道账号角色闸门（Permissions.resolve.can_manage），
@@ -760,12 +765,20 @@ class AdminService:
                 1001, f"课程负责人必须是教师账号，{new_teacher['username']} 当前角色为 {new_teacher['role']}")
         if not new_teacher.get("is_active", 1):
             return AdminService._fail(1001, f"{new_teacher['username']} 已被禁用，不能作为课程负责人")
+        # 租户：平台管理员可跨租户转移；非平台管理员只能在本租户内转移
+        op_tenant = operator.get("tenant_id")
+        new_tenant = new_teacher.get("tenant_id")
+        if op_tenant is not None and new_tenant is not None and int(new_tenant) != int(op_tenant):
+            return AdminService._fail(4003, "跨租户转移课程需平台管理员")
         if course["teacher_id"] == new_teacher_id:
             return AdminService._ok({"course_id": course_id, "teacher_id": new_teacher_id},
                                     "该教师已是课程负责人")
 
         old_teacher = sql_db.get_user_by_id(course["teacher_id"]) or {}
         sql_db.transfer_course_owner(course_id, course["teacher_id"], new_teacher_id)
+        if op_tenant is None and new_tenant is not None:
+            # 平台管理员把课程转给某租户教师：课程跟随新负责人，避免教师看不到自己的课
+            sql_db.update_course_tenant(course_id, new_tenant)
         AdminService.write_audit(
             operator, "course.transfer", "course", course_id,
             detail=f"课程「{course['course_name']}」负责人由 "
@@ -1062,6 +1075,23 @@ class AdminService:
             "extraction": sql_db.count_extraction_tasks(),
             "document_status": sql_db.count_documents_by_status(),
             "table_rows": AdminService._table_rows(),
+        })
+
+    @staticmethod
+    def usage_stats(days: int = 14, group_by: str = "operation") -> dict:
+        """AI token 用量统计（只展示真实计数，不估算金额）。"""
+        try:
+            n_days = max(1, min(int(days), 365))
+        except (TypeError, ValueError):
+            n_days = 14
+        group = group_by if group_by in (
+            "operation", "provider", "model", "user", "course") else "operation"
+        return AdminService._ok({
+            "days": n_days,
+            "group_by": group,
+            "totals": sql_db.usage_summary(n_days),
+            "groups": sql_db.usage_grouped(n_days, group),
+            "recent": sql_db.usage_recent(20),
         })
 
     @staticmethod

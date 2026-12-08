@@ -41,6 +41,8 @@ class AuthService:
             "username": user["username"],
             "role": user["role"],
             "ver": int(user.get("token_version") or 0),
+            # 仅作排查便利；get_current_user 以库内 tenant_id 为权威
+            "tid": user.get("tenant_id"),
             "exp": datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24),
         }
         return jwt.encode(payload, settings.SECRET_KEY, algorithm="HS256")

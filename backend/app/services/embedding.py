@@ -10,6 +10,7 @@ from openai import OpenAI
 from ..core.config import settings
 from ..core.database import db
 from ..core.sql_database import sql_db
+from ..core.usage import current_usage, record_usage
 from .vector_index import vector_index
 
 # 单次 embedding 调用的最大条数（避免超出服务端单请求限制）
@@ -42,6 +43,12 @@ class EmbeddingClient:
         for i in range(0, len(texts), _EMBED_BATCH_SIZE):
             chunk = texts[i:i + _EMBED_BATCH_SIZE]
             resp = self.client.embeddings.create(model=settings.EMBEDDING_MODEL, input=chunk)
+            ctx = current_usage()
+            record_usage(
+                "embedding", resp,
+                operation=(ctx.operation if ctx else "embedding"),
+                model=settings.EMBEDDING_MODEL,
+            )
             ordered = sorted(resp.data, key=lambda d: d.index)
             vectors.extend([d.embedding for d in ordered])
         return vectors

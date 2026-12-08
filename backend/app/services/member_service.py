@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 
 from ..core.codes import gen_invite_token, normalize_join_code
 from ..core.database import db
+from ..core.tenancy import tenant_allows
 from ..core.sql_database import course_is_visible, sql_db
 
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
@@ -225,11 +226,14 @@ class MemberService:
             return MemberService._fail(4003, "该课程已停用或已下架，无法加入")
 
         course_id = course["course_id"]
+        # 租户隔离：跨租户按「加课码无效」处理，避免确认别校课程是否存在
+        account = sql_db.get_user_by_id(user_id) or {}
+        if not tenant_allows(account, course):
+            return MemberService._fail(4005, "加课码无效，请确认后重试")
         if course["teacher_id"] == user_id:
             return MemberService._fail(4004, "您是该课程的创建教师")
 
         # 加入角色随账号角色：教师加入即协作教师（需审核后共管课程），学生即学生成员
-        account = sql_db.get_user_by_id(user_id) or {}
         member_role = "teacher" if account.get("role") == "teacher" else "student"
 
         join_mode = course.get("join_mode") or "approval"
@@ -280,11 +284,14 @@ class MemberService:
             return MemberService._fail(2001, f"课程不存在: course_id={course_id}")
         if course.get("is_public") != 1 or not course_is_visible(course):
             return MemberService._fail(4003, "该课程未开放申请")
+        # 租户隔离：跨租户课程按不存在处理
+        account = sql_db.get_user_by_id(user_id) or {}
+        if not tenant_allows(account, course):
+            return MemberService._fail(2001, f"课程不存在: course_id={course_id}")
         if course["teacher_id"] == user_id:
             return MemberService._fail(4004, "您是该课程的创建教师")
 
         # 申请角色随账号角色：教师申请即协作教师（审核通过后共管课程），学生即学生成员
-        account = sql_db.get_user_by_id(user_id) or {}
         member_role = "teacher" if account.get("role") == "teacher" else "student"
         join_mode = course.get("join_mode") or "approval"
         # 与加课码保持一致：「直接加入」+ 学生 = 无需审核
@@ -430,6 +437,11 @@ class MemberService:
         course = sql_db.get_course(course_id)
         if course is None:
             return MemberService._fail(4010, "邀请对应的课程已不存在")
+
+        # 租户隔离：在消费邀请令牌之前拦截跨租户邀请
+        account = sql_db.get_user_by_id(user_id) or {}
+        if not tenant_allows(account, course):
+            return MemberService._fail(4010, "邀请链接无效")
 
         # 平台治理优先于教师的课程设置：已下架 / 已归档的课程不接受任何方式加入，
         # 邀请链接也不例外（它是教师的决定，但下架是平台的结论）。

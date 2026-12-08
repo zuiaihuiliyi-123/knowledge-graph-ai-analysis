@@ -53,6 +53,8 @@ def load_user_state(user_id: int) -> dict | None:
         "is_active": int(row.get("is_active", 1) or 0),
         "must_change_password": int(row.get("must_change_password") or 0),
         "token_version": int(row.get("token_version") or 0),
+        # 租户以库内值为权威（JWT 的 tid 仅方便排查，不参与鉴权）
+        "tenant_id": (int(row["tenant_id"]) if row.get("tenant_id") is not None else None),
     }
     with _lock:
         _cache[uid] = (now, state)

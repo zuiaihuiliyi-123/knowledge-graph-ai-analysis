@@ -146,6 +146,19 @@ class Settings:
     )
     EXTRACT_CACHE_DIR: str = _resolve_path(os.getenv("EXTRACT_CACHE_DIR", "./data/extract_cache"))
 
+    # ---- AI 用量记账（soft quota：只记录、不拦截） ----
+    # 每条真实 LLM/Embedding 响应写一行 t_ai_usage；抽取缓存命中不计费。
+    # USAGE_RECORDING=0 可整体关闭（评测/排障时使用）。
+    USAGE_RECORDING: bool = (
+        os.getenv("USAGE_RECORDING", "1").strip().lower()
+        not in ("0", "false", "no", "off")
+    )
+    # 流式问答是否请求上游返回 usage（OpenAI 兼容的 stream_options）。
+    LLM_STREAM_INCLUDE_USAGE: bool = (
+        os.getenv("LLM_STREAM_INCLUDE_USAGE", "1").strip().lower()
+        not in ("0", "false", "no", "off")
+    )
+
     # 断点续跑（阶段 4）：解析文本与抽取结果作为「中间产物」落盘，
     # 进程重启后若产物仍在且与文件一致（sha256 校验），启动恢复就**接着跑**
     # 而不是把文档标成 FAILED。RESUME_ON_STARTUP=0 可退回「全部标失败」的旧行为。

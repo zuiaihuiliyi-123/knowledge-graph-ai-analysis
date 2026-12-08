@@ -15,6 +15,7 @@ from ..core.database import db
 from ..core.permissions import Permissions
 from ..core.sql_database import sql_db
 from ..core.storage import document_relative_path, resolve_document_path
+from ..core.usage import track_usage
 from .knowledge_extractor import KnowledgeExtractor
 from .kg_manager import KnowledgeGraphManager
 from . import task_state
@@ -268,7 +269,11 @@ class DocumentService:
         else:
             sql_db.update_document(doc_id, extract_status="EXTRACTING", error_message=None)
             try:
-                result = await KnowledgeExtractor().extract(text)
+                # 记账上下文：缓存命中不会产生真实请求，也就不会写 usage 行
+                with track_usage("extraction", user_id=doc.get("uploader_id"),
+                                 course_id=course_id, document_id=doc_id,
+                                 source="background"):
+                    result = await KnowledgeExtractor().extract(text)
             except Exception as e:
                 message = f"抽取失败: {str(e)}"
                 sql_db.update_document(doc_id, extract_status="FAILED", error_message=message)
@@ -831,6 +836,7 @@ class DocumentService:
                     "message": f"清理旧图谱失败，无法重试: {str(e)}"}
         try:
             sql_db.delete_embeddings_by_document(course_id, doc_id)
+            sql_db.delete_kp_text_by_document(course_id, doc_id)
             # 重新抽取会让该文档的 kp_id 全部更换：旧收藏/学习记录的 kp_id 将全部失效，
             # 不清就会变成孤儿——前端「共收藏 N 个」计数照算，列表却匹配不到节点。
             sql_db.delete_favorites_by_document(course_id, doc_id)
@@ -987,9 +993,10 @@ class DocumentService:
         except Exception as e:
             return {"ok": False, "code": 5002, "message": f"删除文档图谱失败: {str(e)}"}
 
-        # 2. SQLite 向量
+        # 2. SQLite 向量 + 图谱文本缓存
         try:
             removed_embeddings = sql_db.delete_embeddings_by_document(cid, doc_id)
+            sql_db.delete_kp_text_by_document(cid, doc_id)
         except Exception as e:
             return {"ok": False, "code": 5002, "message": f"删除文档向量失败: {str(e)}"}
 

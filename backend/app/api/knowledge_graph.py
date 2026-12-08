@@ -14,10 +14,10 @@ from fastapi import APIRouter, Depends
 from ..core.dependencies import require_admin
 from ..services.kg_manager import KnowledgeGraphManager
 
-router = APIRouter(prefix="/api/kg", tags=["知识图谱管理"])
+_kg = APIRouter()
 
 
-@router.get("/all", deprecated=True)
+@_kg.get("/all")
 def get_all_graphs(current_user: dict = Depends(require_admin)):
     """[DEPRECATED] 获取所有课程的知识图谱（全局、未按文档隔离；仅管理员）"""
     kg_manager = KnowledgeGraphManager()
@@ -25,7 +25,7 @@ def get_all_graphs(current_user: dict = Depends(require_admin)):
     return {"graph": graph_data}
 
 
-@router.get("/stats", deprecated=True)
+@_kg.get("/stats")
 def get_graph_stats(current_user: dict = Depends(require_admin)):
     """[DEPRECATED] 获取知识图谱统计信息（全局、未按文档隔离；仅管理员）"""
     kg_manager = KnowledgeGraphManager()
@@ -35,3 +35,11 @@ def get_graph_stats(current_user: dict = Depends(require_admin)):
         "relation_count": len(graph_data["links"]),
         "categories": list(set(n.get("category", "其他") for n in graph_data["nodes"]))
     }
+
+
+# canonical：/api/v1/kg/*；旧 /api/kg/* 保留一版，标记 deprecated 且不进 OpenAPI。
+router = APIRouter(prefix="/api/v1/kg", tags=["知识图谱管理"])
+router.include_router(_kg)
+
+legacy_router = APIRouter(prefix="/api/kg", tags=["知识图谱管理（已废弃）"])
+legacy_router.include_router(_kg, deprecated=True, include_in_schema=False)

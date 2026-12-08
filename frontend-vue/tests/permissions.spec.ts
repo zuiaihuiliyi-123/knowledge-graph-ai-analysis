@@ -32,7 +32,7 @@ const ADMIN_COURSE = Number(process.env.KGU_TEACHER_COURSE || 65)
  * 于是「等登录表单出现」永远等不到（这正是本用例上一版失败的原因）。
  */
 async function resolveAdminDoc(page: any): Promise<number> {
-  const loginResp = await api(page, 'post', '/api/auth/login', undefined,
+  const loginResp = await api(page, 'post', '/api/v1/auth/login', undefined,
     { username: TEACHER_USER, password: TEACHER_PASSWORD })
   const adminToken = (await loginResp.json()).data.access_token
   const r = await api(page, 'get', `/api/v1/documents?course_id=${ADMIN_COURSE}`, adminToken)
@@ -146,9 +146,9 @@ test('教师：自己的课程全部放行（正向回归）', async ({ page }) 
   expect(codeBody.code).toBe(0)
   expect(codeBody.data.join_code).toMatch(/^[A-Z0-9]{8}$/)
 
-  // 全局匿名的旧接口 /api/kg/all 已加教师闸门
-  const kg = await api(page, 'get', '/api/kg/all')
-  expect(kg.status(), '/api/kg 未登录应 401').toBe(401)
+  // 旧的全局图谱接口（canonical /api/v1/kg/all）已加管理员闸门
+  const kg = await api(page, 'get', '/api/v1/kg/all')
+  expect(kg.status(), '/api/v1/kg 未登录应 401').toBe(401)
 })
 
 test('学生：课程列表里不会出现未加入的课程', async ({ page }) => {

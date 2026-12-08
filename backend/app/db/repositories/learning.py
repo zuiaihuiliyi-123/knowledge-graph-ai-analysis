@@ -251,11 +251,12 @@ class LearningMixin:
 
     # ---------- Scope C：知识点文本缓存 + 题目向量（试题知识点自动标注） ----------
 
-    def upsert_kp_text_batch(self, course_id: int, items: list) -> int:
+    def upsert_kp_text_batch(self, course_id: int, items: list, conn=None) -> int:
         """批量写入/更新知识点文本缓存，返回写入条数。
 
         items: [{"kp_id", "name", "category", "description", "document_id"}]
         每次从图谱成功取到清单后调用（覆盖式更新），供图谱不可用时降级使用。
+        conn 传入时只用不提交，供调用方把「删向量 + 同步文本」并入同一事务。
         """
         rows = [
             (course_id, it.get("kp_id"), it.get("document_id"), it.get("name") or "",
@@ -265,18 +266,46 @@ class LearningMixin:
         ]
         if not rows:
             return 0
-        with self._connect() as conn:
-            conn.executemany(
-                "INSERT INTO t_kp_text (course_id, kp_id, document_id, name, category, "
-                "description, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(course_id, kp_id) DO UPDATE SET "
-                "document_id = excluded.document_id, name = excluded.name, "
-                "category = excluded.category, description = excluded.description, "
-                "updated_at = excluded.updated_at",
-                rows,
-            )
-            conn.commit()
+        sql = (
+            "INSERT INTO t_kp_text (course_id, kp_id, document_id, name, category, "
+            "description, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(course_id, kp_id) DO UPDATE SET "
+            "document_id = excluded.document_id, name = excluded.name, "
+            "category = excluded.category, description = excluded.description, "
+            "updated_at = excluded.updated_at"
+        )
+        if conn is not None:
+            conn.executemany(sql, rows)
+            return len(rows)
+        with self._connect() as c:
+            c.executemany(sql, rows)
+            c.commit()
         return len(rows)
+
+
+    def delete_kp_text(self, course_id: int, kp_ids, conn=None) -> int:
+        """按 kp_id 删除知识点文本缓存（节点被删除/合并时调用）。"""
+        ids = [str(k) for k in (kp_ids or []) if k]
+        if not ids:
+            return 0
+        placeholders = ",".join("?" * len(ids))
+        sql = (f"DELETE FROM t_kp_text WHERE course_id = ? "
+               f"AND kp_id IN ({placeholders})")
+        params = (course_id, *ids)
+        if conn is not None:
+            return conn.execute(sql, params).rowcount
+        with self._connect() as c:
+            cur = c.execute(sql, params)
+            c.commit()
+            return cur.rowcount
+
+
+    def delete_kp_text_by_document(self, course_id: int, document_id) -> int:
+        """删除某文档的全部知识点文本缓存（文档删除/重试时调用）。"""
+        return self._execute(
+            "DELETE FROM t_kp_text WHERE course_id = ? AND document_id = ?",
+            (course_id, document_id),
+        )
 
 
     def list_kp_text(self, course_id: int, document_id=None) -> list:

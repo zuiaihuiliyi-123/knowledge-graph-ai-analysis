@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from ..core.response import success, error
 from ..core.dependencies import get_current_user
 from ..core.permissions import Permissions
+from ..core.usage import track_usage
 from ..services.qa_service import QAService
 from ..schemas.qa import QuestionRequest
 
@@ -64,8 +65,12 @@ async def ask_question(request: QuestionRequest, current_user: dict = Depends(ge
     # 且 sources 来自第二遍，可能与喂给 LLM 的上下文不一致。
     # 阶段 G（async 修复）：该方法的同步体已在 qa_service 内部走 asyncio.to_thread，
     # 故此处 await 它就等于把 embedding + SQLite + Neo4j + LLM 全部移出事件循环。
-    result = await qa_service.ask_with_sources(request.question, request.course_id,
-                                               request.document_id, allowed_ids=allowed_ids)
+    with track_usage("qa", user_id=current_user["user_id"],
+                     course_id=request.course_id, document_id=request.document_id,
+                     source="api"):
+        result = await qa_service.ask_with_sources(
+            request.question, request.course_id,
+            request.document_id, allowed_ids=allowed_ids)
 
     return success({
         "question": request.question,
@@ -99,15 +104,18 @@ async def ask_question_stream(request: QuestionRequest,
 
     async def event_stream():
         try:
-            async for item in qa_service.stream_answer(
-                    request.question, request.course_id, request.document_id,
-                    allowed_ids=allowed_ids):
-                if item["event"] == "ping":
-                    # 注释帧：SSE 规范里的保活写法。解析器会忽略它，
-                    # 但代理/浏览器据此知道连接还活着（长检索、模型思考期间不发会断流）。
-                    yield ": ping\n\n"
-                    continue
-                yield _sse(item["event"], item["data"])
+            with track_usage("qa_stream", user_id=current_user["user_id"],
+                             course_id=request.course_id,
+                             document_id=request.document_id, source="api"):
+                async for item in qa_service.stream_answer(
+                        request.question, request.course_id, request.document_id,
+                        allowed_ids=allowed_ids):
+                    if item["event"] == "ping":
+                        # 注释帧：SSE 规范里的保活写法。解析器会忽略它，
+                        # 但代理/浏览器据此知道连接还活着（长检索、模型思考期间不发会断流）。
+                        yield ": ping\n\n"
+                        continue
+                    yield _sse(item["event"], item["data"])
         except Exception as exc:  # noqa: BLE001 - 流已开始，只能以 error 事件告知
             yield _sse("error", {"message": f"问答流中断：{exc}"})
 
