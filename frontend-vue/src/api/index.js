@@ -316,8 +316,27 @@ export const api = {
   // ---- 管理员端（对齐后端 /api/v1/admin/*；后端每个端点都挂 require_admin） ----
   /** 工作台总览：平台计数 / 角色分布 / 治理概览 / 最近活动 */
   adminDashboard: (params = {}) => request.get('/api/v1/admin/dashboard', { params }),
-  /** 筛选下拉可选项（教师列表 + 全平台课程） */
+  /** 筛选下拉可选项（教师列表 + 全平台课程 + 租户列表） */
   adminOptions: () => request.get('/api/v1/admin/options'),
+
+  // ---- 租户管理（仅平台管理员：tenant_id 为 NULL） ----
+  /** 租户列表（keyword/status + 分页；含用户数/课程数统计） */
+  adminListTenants: (params = {}) => request.get('/api/v1/admin/tenants', { params }),
+  /** 新建租户（code 全局唯一，小写字母/数字/下划线/短横线） */
+  adminCreateTenant: (code, name) =>
+    request.post('/api/v1/admin/tenants', { code, name }),
+  /** 启用租户（该租户账号恢复登录与访问） */
+  adminEnableTenant: (tenantId) =>
+    request.post(`/api/v1/admin/tenants/${tenantId}/enable`),
+  /** 停用租户（该租户全部账号的已登录会话在下一次请求即被拒绝） */
+  adminDisableTenant: (tenantId) =>
+    request.post(`/api/v1/admin/tenants/${tenantId}/disable`),
+  /** 调整用户所属租户（平台管理员不属于任何租户） */
+  adminSetUserTenant: (userId, tenantId) =>
+    request.put(`/api/v1/admin/users/${userId}/tenant`, { tenant_id: tenantId }),
+  /** 调整课程所属租户（负责人已有租户时必须与目标租户一致） */
+  adminSetCourseTenant: (courseId, tenantId) =>
+    request.put(`/api/v1/admin/courses/${courseId}/tenant`, { tenant_id: tenantId }),
 
   /** 用户列表（keyword/role/status + 分页 + 排序） */
   adminListUsers: (params = {}) => request.get('/api/v1/admin/users', { params }),

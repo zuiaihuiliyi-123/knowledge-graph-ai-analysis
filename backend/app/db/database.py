@@ -12,6 +12,7 @@ from .repositories.learning import LearningMixin
 from .repositories.members import MembersMixin
 from .repositories.practice import PracticeMixin
 from .repositories.questions import QuestionsMixin
+from .repositories.tenants import TenantsMixin
 from .repositories.usage import UsageMixin
 from .repositories.users import UsersMixin
 
@@ -31,6 +32,7 @@ class SQLDatabase(
     FusionMixin,
     InviteCodesMixin,
     AdminMixin,
+    TenantsMixin,
     UsageMixin,
 ):
     """SQLite 数据库管理类（第一阶段；第二阶段由 MySQL 实现替换底层连接）"""

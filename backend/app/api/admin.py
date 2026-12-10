@@ -11,7 +11,7 @@
 """
 from fastapi import APIRouter, Depends, Request
 
-from ..core.dependencies import require_admin
+from ..core.dependencies import require_admin, require_platform_admin
 from ..core.response import success, error
 from ..services.admin_service import AdminService
 from ..schemas.admin import (
@@ -21,6 +21,8 @@ from ..schemas.admin import (
     GovernanceAction,
     TransferCourse,
     InviteCodeCreate,
+    TenantCreate,
+    TenantAssign,
 )
 
 router = APIRouter(prefix="/api/v1/admin", tags=["管理员端"])
@@ -62,17 +64,61 @@ def admin_options(admin: dict = Depends(require_admin)):
     return _reply(AdminService.options())
 
 
+# ---------- 租户管理 ----------
+# 仅平台管理员（tenant_id 为 NULL）可管理租户与用户/课程的租户归属。
+
+
+@router.get("/tenants")
+def list_tenants(keyword: str = None, status: int = None,
+                 page: int = 1, page_size: int = 20,
+                 admin: dict = Depends(require_platform_admin)):
+    """租户列表（关键词 / 状态筛选 / 分页 + 用户数/课程数统计）"""
+    return _reply(AdminService.list_tenants(
+        keyword=keyword, status=status, page=page, page_size=page_size))
+
+
+@router.post("/tenants")
+def create_tenant(body: TenantCreate, request: Request,
+                  admin: dict = Depends(require_platform_admin)):
+    """新建租户"""
+    return _reply(AdminService.create_tenant(admin, body.code, body.name, request))
+
+
+@router.post("/tenants/{tenant_id}/enable")
+def enable_tenant(tenant_id: int, request: Request,
+                  admin: dict = Depends(require_platform_admin)):
+    """启用租户（该租户账号恢复登录与访问）"""
+    return _reply(AdminService.set_tenant_status(admin, tenant_id, True, request))
+
+
+@router.post("/tenants/{tenant_id}/disable")
+def disable_tenant(tenant_id: int, request: Request,
+                   admin: dict = Depends(require_platform_admin)):
+    """停用租户（该租户全部账号的已登录会话在下一次请求即被拒绝）"""
+    return _reply(AdminService.set_tenant_status(admin, tenant_id, False, request))
+
+
 # ---------- 用户管理 ----------
 
 
 @router.get("/users")
 def list_users(keyword: str = None, role: str = None, status: str = None,
+                     tenant_id: int = None,
                      page: int = 1, page_size: int = 20,
                      sort_by: str = None, sort_order: str = None,
                      admin: dict = Depends(require_admin)):
-    """用户列表（搜索 / 角色筛选 / 状态筛选 / 排序 / 分页）"""
-    return _reply(AdminService.list_users(keyword, role, status, page, page_size,
-                                         sort_by, sort_order))
+    """用户列表（搜索 / 角色 / 状态 / 租户筛选 / 排序 / 分页）"""
+    return _reply(AdminService.list_users(
+        keyword=keyword, role=role, status=status, tenant_id=tenant_id,
+        page=page, page_size=page_size, sort_by=sort_by, sort_order=sort_order))
+
+
+@router.put("/users/{user_id}/tenant")
+def set_user_tenant(user_id: int, body: TenantAssign, request: Request,
+                    admin: dict = Depends(require_platform_admin)):
+    """调整用户所属租户（平台管理员不属于任何租户）"""
+    return _reply(AdminService.set_user_tenant(
+        admin, user_id, body.tenant_id, request))
 
 
 @router.get("/users/{user_id}")
@@ -159,14 +205,26 @@ def revoke_invite_code(invite_id: int, request: Request,
 @router.get("/courses")
 def list_courses(keyword: str = None, teacher_id: int = None, category: str = None,
                        is_public: int = None, status: int = None,
-                       governance_status: str = None, only_without_teacher: bool = False,
+                       governance_status: str = None, tenant_id: int = None,
+                       only_without_teacher: bool = False,
                        inactive_days: int = None, page: int = 1, page_size: int = 20,
                        sort_by: str = None, sort_order: str = None,
                        admin: dict = Depends(require_admin)):
     """全平台课程列表（对比教师端的「我的课程」）"""
     return _reply(AdminService.list_courses(
-        keyword, teacher_id, category, is_public, status, governance_status,
-        only_without_teacher, inactive_days, page, page_size, sort_by, sort_order))
+        keyword=keyword, teacher_id=teacher_id, category=category,
+        is_public=is_public, status=status, governance_status=governance_status,
+        tenant_id=tenant_id, only_without_teacher=only_without_teacher,
+        inactive_days=inactive_days, page=page, page_size=page_size,
+        sort_by=sort_by, sort_order=sort_order))
+
+
+@router.put("/courses/{course_id}/tenant")
+def set_course_tenant(course_id: int, body: TenantAssign, request: Request,
+                      admin: dict = Depends(require_platform_admin)):
+    """调整课程所属租户（负责人已有租户时必须与目标租户一致）"""
+    return _reply(AdminService.set_course_tenant(
+        admin, course_id, body.tenant_id, request))
 
 
 @router.get("/courses/{course_id}")

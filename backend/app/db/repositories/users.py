@@ -92,6 +92,22 @@ class UsersMixin:
         return self._query_one("SELECT * FROM t_user WHERE user_id = ?", (user_id,))
 
 
+    def get_user_auth_state(self, user_id: int) -> dict:
+        """鉴权用账号态：一次 LEFT JOIN 带出租户状态，避免每 30s 多一次查询。
+
+        平台管理员 `tenant_id` 为 NULL，其 `tenant_status` 也是 NULL，由
+        `user_state.load_user_state` 按「管理员跨租户」放行。
+        """
+        return self._query_one(
+            "SELECT u.user_id, u.username, u.role, u.is_active, "
+            "u.must_change_password, u.token_version, u.tenant_id, "
+            "t.status AS tenant_status "
+            "FROM t_user u LEFT JOIN tenants t ON t.tenant_id = u.tenant_id "
+            "WHERE u.user_id = ?",
+            (user_id,),
+        )
+
+
     def update_password(self, user_id: int, password_hash: str) -> int:
         """更新指定用户密码哈希，并递增 token_version（旧 token 立即失效）。"""
         return self._execute(

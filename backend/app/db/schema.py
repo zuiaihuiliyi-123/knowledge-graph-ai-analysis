@@ -76,6 +76,11 @@ ADMIN_ACTIONS = (
     "user.role_change",        # 修改角色
     "user.reset_password",     # 重置密码
     "user.delete",             # 删除用户
+    "user.tenant_change",      # 调整用户所属租户
+    "tenant.create",           # 新建租户
+    "tenant.enable",           # 启用租户
+    "tenant.disable",          # 停用租户
+    "course.tenant_change",    # 调整课程所属租户
     "course.hide",             # 平台下架（改治理状态，不动业务状态）
     "course.restore",          # 撤销下架
     "course.archive",          # 归档课程

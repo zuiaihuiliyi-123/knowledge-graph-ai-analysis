@@ -7,3 +7,7 @@ pytest==8.3.4
 coverage==7.6.10
 # fakeredis：缓存层 / 注册表 / 分布式锁的单元测试（替代真实 Redis 服务）
 fakeredis==2.30.3
+# 测试客户端与异步测试的传递依赖：FastAPI TestClient 需要 httpx，anyio 提供 pytest 插件。
+# 显式锁定，避免上游升级导致 CI 报「no anyio plugin」或 TestClient 行为漂移。
+anyio==4.15.1
+httpx==0.28.1

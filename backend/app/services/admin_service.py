@@ -17,6 +17,7 @@
 """
 import datetime
 import logging
+import re
 import secrets
 import string
 
@@ -28,7 +29,8 @@ from ..core.security import hash_password, verify_password
 from ..core.sql_database import (
     ADMIN_ACTIONS, COURSE_GOVERNANCE_STATUS, COURSE_VISIBLE_SQL, USER_ROLES, _now, sql_db,
 )
-from ..core.user_state import invalidate_user_state
+from ..core.tenancy import DEFAULT_TENANT_ID
+from ..core.user_state import invalidate_tenant_state, invalidate_user_state
 from .dashboard_service import DashboardService
 from .document_service import DocumentService
 from .member_service import MemberService
@@ -175,7 +177,182 @@ class AdminService:
                  "teacher_name": c.get("teacher_name") or ""}
                 for c in courses
             ],
+            "tenants": [
+                {"tenant_id": t["tenant_id"], "code": t["code"], "name": t["name"],
+                 "status": t.get("status", 1)}
+                for t in sql_db.list_all_tenants()
+            ],
         })
+
+    # ---------- 租户管理 ----------
+
+    # 租户编码：小写字母/数字开头，允许 - 和 _，2–32 字符。
+    # 与 username/course_code 的全局唯一命名空间配合，编码只用作展示与运维标识。
+    _TENANT_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
+
+    @staticmethod
+    def list_tenants(keyword=None, status=None, page=1, page_size=20) -> dict:
+        if status is not None:
+            try:
+                status = int(status)
+            except (TypeError, ValueError):
+                return AdminService._fail(1001, "status 非法")
+            if status not in (0, 1):
+                return AdminService._fail(1001, "status 仅支持 0/1")
+        page = max(int(page or 1), 1)
+        page_size = min(max(int(page_size or 20), 1), 100)
+        total, rows = sql_db.list_tenants(keyword=keyword, status=status,
+                                          page=page, page_size=page_size)
+        items = [{
+            "tenant_id": r["tenant_id"],
+            "code": r.get("code"),
+            "name": r.get("name"),
+            "status": r.get("status", 1),
+            "user_count": r.get("user_count", 0),
+            "active_user_count": r.get("active_user_count", 0),
+            "course_count": r.get("course_count", 0),
+            "is_default": int(r["tenant_id"]) == DEFAULT_TENANT_ID,
+            "created_at": r.get("created_at"),
+            "updated_at": r.get("updated_at"),
+        } for r in rows]
+        return AdminService._ok({
+            "total": total, "page": page, "page_size": page_size, "items": items,
+        })
+
+    @staticmethod
+    def create_tenant(operator: dict, code: str, name: str, request=None) -> dict:
+        """新建租户。编码全局唯一；默认租户 1 不会由本接口产生。"""
+        code = (code or "").strip().lower()
+        name = (name or "").strip()
+        if not AdminService._TENANT_CODE_RE.match(code):
+            return AdminService._fail(
+                1001, "租户编码需为 2–32 位小写字母/数字/下划线/短横线，且以字母或数字开头")
+        if not (1 <= len(name) <= 50):
+            return AdminService._fail(1001, "租户名称长度需为 1–50 字")
+        if sql_db.get_tenant_by_code(code):
+            return AdminService._fail(2002, f"租户编码已存在: {code}")
+        try:
+            tenant_id = sql_db.create_tenant(code, name)
+        except Exception as exc:               # 唯一约束并发兜底
+            _logger.warning("新建租户失败 code=%s: %s", code, exc)
+            return AdminService._fail(2002, f"租户编码已存在: {code}")
+        AdminService.write_audit(
+            operator, "tenant.create", "tenant", tenant_id,
+            detail=f"新建租户「{name}」（code={code}）", request=request,
+        )
+        return AdminService._ok({"tenant_id": tenant_id, "code": code, "name": name})
+
+    @staticmethod
+    def set_tenant_status(operator: dict, tenant_id: int, active: bool,
+                          request=None) -> dict:
+        """启用/停用租户。停用后该租户下所有账号（含已登录旧 token）立即失效。"""
+        try:
+            tenant_id = int(tenant_id)
+        except (TypeError, ValueError):
+            return AdminService._fail(1001, "tenant_id 非法")
+        tenant = sql_db.get_tenant(tenant_id)
+        if tenant is None:
+            return AdminService._fail(2001, f"租户不存在: tenant_id={tenant_id}")
+        target_status = 1 if active else 0
+        if not active and tenant_id == DEFAULT_TENANT_ID:
+            return AdminService._fail(2002, "默认租户不可停用")
+        if int(tenant.get("status") or 0) == target_status:
+            return AdminService._ok({"tenant_id": tenant_id, "status": target_status},
+                                    "状态未变化")
+        sql_db.set_tenant_status(tenant_id, target_status)
+        # 停用/启用后必须清掉该租户账号的缓存，否则 30s 内旧状态仍生效
+        invalidate_tenant_state(tenant_id)
+        AdminService.write_audit(
+            operator, "tenant.enable" if active else "tenant.disable",
+            "tenant", tenant_id,
+            detail=f"{'启用' if active else '停用'}租户「{tenant.get('name')}」"
+                   f"（code={tenant.get('code')}）",
+            request=request,
+        )
+        return AdminService._ok({"tenant_id": tenant_id, "status": target_status})
+
+    @staticmethod
+    def set_user_tenant(operator: dict, user_id: int, tenant_id: int,
+                        request=None) -> dict:
+        """把用户划入指定租户。
+
+        守卫：平台管理员（role=admin）不属于任何租户；目标租户必须存在且启用；
+        教师名下仍有课程时不允许直接迁移（课程仍在旧租户，会立刻失去管理权），
+        需先转移课程负责人。
+        """
+        try:
+            user_id = int(user_id)
+            tenant_id = int(tenant_id)
+        except (TypeError, ValueError):
+            return AdminService._fail(1001, "user_id / tenant_id 非法")
+        target = sql_db.get_user_by_id(user_id)
+        if target is None:
+            return AdminService._fail(2001, f"用户不存在: user_id={user_id}")
+        if target.get("role") == "admin":
+            return AdminService._fail(2002, "平台管理员不属于任何租户")
+        tenant = sql_db.get_tenant(tenant_id)
+        if tenant is None:
+            return AdminService._fail(2001, f"租户不存在: tenant_id={tenant_id}")
+        if int(tenant.get("status") or 0) != 1:
+            return AdminService._fail(2002, "目标租户已停用，不能迁入")
+        if target.get("tenant_id") is not None and int(target["tenant_id"]) == tenant_id:
+            return AdminService._ok({"user_id": user_id, "tenant_id": tenant_id},
+                                    "租户未变化")
+        if target.get("role") == "teacher":
+            stats = sql_db.get_user_admin_stats(user_id) or {}
+            owned = int(stats.get("owned_course_count") or 0)
+            if owned:
+                return AdminService._fail(
+                    2002, f"该教师名下仍有 {owned} 门课程，请先转移课程负责人")
+        sql_db.set_user_tenant(user_id, tenant_id)
+        invalidate_user_state(user_id)
+        AdminService.write_audit(
+            operator, "user.tenant_change", "user", user_id,
+            detail=f"把用户 {target.get('username')} 的租户调整为「{tenant.get('name')}」"
+                   f"（tenant_id={tenant_id}）",
+            request=request,
+        )
+        return AdminService._ok({"user_id": user_id, "tenant_id": tenant_id})
+
+    @staticmethod
+    def set_course_tenant(operator: dict, course_id: int, tenant_id: int,
+                          request=None) -> dict:
+        """调整课程所属租户。
+
+        守卫：目标租户必须存在且启用；课程负责人若已有租户，必须与目标租户一致，
+        否则负责人会在迁移后立刻看不到自己的课程——应先转移负责人再改课程租户。
+        """
+        try:
+            course_id = int(course_id)
+            tenant_id = int(tenant_id)
+        except (TypeError, ValueError):
+            return AdminService._fail(1001, "course_id / tenant_id 非法")
+        course = sql_db.get_course(course_id)
+        if course is None:
+            return AdminService._fail(2001, f"课程不存在: course_id={course_id}")
+        tenant = sql_db.get_tenant(tenant_id)
+        if tenant is None:
+            return AdminService._fail(2001, f"租户不存在: tenant_id={tenant_id}")
+        if int(tenant.get("status") or 0) != 1:
+            return AdminService._fail(2002, "目标租户已停用，不能迁入")
+        if course.get("tenant_id") is not None and int(course["tenant_id"]) == tenant_id:
+            return AdminService._ok({"course_id": course_id, "tenant_id": tenant_id},
+                                    "租户未变化")
+        teacher_id = course.get("teacher_id")
+        if teacher_id is not None:
+            teacher = sql_db.get_user_by_id(teacher_id)
+            if teacher and teacher.get("tenant_id") is not None \
+                    and int(teacher["tenant_id"]) != tenant_id:
+                return AdminService._fail(
+                    2002, "课程负责人隶属于其他租户，请先转移负责人")
+        sql_db.update_course_tenant(course_id, tenant_id)
+        AdminService.write_audit(
+            operator, "course.tenant_change", "course", course_id,
+            detail=f"课程「{course.get('course_name')}」租户调整为"
+                   f"「{tenant.get('name')}」（tenant_id={tenant_id}）",
+            request=request,
+        )
+        return AdminService._ok({"course_id": course_id, "tenant_id": tenant_id})
 
     # ---------- 教师注册邀请码 ----------
 
@@ -277,17 +454,23 @@ class AdminService:
     # ---------- 用户管理 ----------
 
     @staticmethod
-    def list_users(keyword=None, role=None, status=None, page=1, page_size=20,
-                   sort_by=None, sort_order=None) -> dict:
+    def list_users(keyword=None, role=None, status=None, tenant_id=None,
+                   page=1, page_size=20, sort_by=None, sort_order=None) -> dict:
         if role and role not in USER_ROLES:
             return AdminService._fail(1001, f"角色筛选值非法：{role}")
         if status and status not in ("active", "disabled"):
             return AdminService._fail(1001, f"状态筛选值非法：{status}")
+        if tenant_id is not None:
+            try:
+                tenant_id = int(tenant_id)
+            except (TypeError, ValueError):
+                return AdminService._fail(1001, "tenant_id 非法")
         page = max(int(page or 1), 1)
         page_size = min(max(int(page_size or 20), 1), 100)
 
-        total, rows = sql_db.list_users_admin(keyword, role, status, page, page_size,
-                                             sort_by, sort_order)
+        total, rows = sql_db.list_users_admin(
+            keyword=keyword, role=role, status=status, tenant_id=tenant_id,
+            page=page, page_size=page_size, sort_by=sort_by, sort_order=sort_order)
         items = [AdminService._user_row(r) for r in rows]
         return AdminService._ok({
             "total": total, "page": page, "page_size": page_size, "items": items,
@@ -308,6 +491,10 @@ class AdminService:
             "student_no": row.get("student_no"),
             "teacher_no": row.get("teacher_no"),
             "is_active": row.get("is_active", 1),
+            "tenant_id": row.get("tenant_id"),
+            "tenant_name": row.get("tenant_name"),
+            "tenant_code": row.get("tenant_code"),
+            "tenant_status": row.get("tenant_status"),
             "created_at": row.get("created_at"),
             "last_active": row.get("last_active"),
         }
@@ -561,7 +748,8 @@ class AdminService:
 
     @staticmethod
     def list_courses(keyword=None, teacher_id=None, category=None, is_public=None,
-                     status=None, governance_status=None, only_without_teacher=False,
+                     status=None, governance_status=None, tenant_id=None,
+                     only_without_teacher=False,
                      inactive_days=None, page=1, page_size=20,
                      sort_by=None, sort_order=None) -> dict:
         """全平台课程列表（对比教师端的「我的课程」）"""
@@ -572,12 +760,18 @@ class AdminService:
                 teacher_id = int(teacher_id)
             except (TypeError, ValueError):
                 return AdminService._fail(1001, "teacher_id 非法")
+        if tenant_id is not None:
+            try:
+                tenant_id = int(tenant_id)
+            except (TypeError, ValueError):
+                return AdminService._fail(1001, "tenant_id 非法")
         page = max(int(page or 1), 1)
         page_size = min(max(int(page_size or 20), 1), 100)
 
         total, rows = sql_db.list_courses_admin(
             keyword=keyword, teacher_id=teacher_id, category=category,
             is_public=is_public, status=status, governance_status=governance_status,
+            tenant_id=tenant_id,
             only_without_teacher=only_without_teacher, inactive_days=inactive_days,
             page=page, page_size=page_size, sort_by=sort_by, sort_order=sort_order,
         )
@@ -596,6 +790,11 @@ class AdminService:
             "teacher_id": row.get("teacher_id"),
             "teacher_name": row.get("teacher_name") or "",
             "teacher_active": row.get("teacher_active"),
+            "teacher_tenant_id": row.get("teacher_tenant_id"),
+            "tenant_id": row.get("tenant_id"),
+            "tenant_name": row.get("tenant_name"),
+            "tenant_code": row.get("tenant_code"),
+            "tenant_status": row.get("tenant_status"),
             "member_count": row.get("member_count", 0),
             "pending_member_count": row.get("pending_member_count", 0),
             "document_count": row.get("document_count", 0),
@@ -1167,7 +1366,7 @@ class AdminService:
             "total": total, "page": page, "page_size": page_size, "items": rows,
             # 可选筛选项由后端下发，避免前端硬编码动作名与后端不同步
             "actions": list(ADMIN_ACTIONS),
-            "target_types": ["user", "course", "document", "settings"],
+            "target_types": ["user", "course", "document", "settings", "tenant"],
             "action_labels": ACTION_LABELS,
         })
 
@@ -1199,6 +1398,11 @@ ACTION_LABELS = {
     "user.role_change": "修改角色",
     "user.reset_password": "重置密码",
     "user.delete": "删除用户",
+    "user.tenant_change": "调整用户租户",
+    "tenant.create": "新建租户",
+    "tenant.enable": "启用租户",
+    "tenant.disable": "停用租户",
+    "course.tenant_change": "调整课程租户",
     "course.hide": "下架/关闭课程",
     "course.restore": "恢复/重新开放课程",
     "course.archive": "归档课程",

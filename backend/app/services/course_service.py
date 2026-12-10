@@ -161,8 +161,9 @@ class CourseService:
                     {"cids": cids},
                 ):
                     edge_counts[r["cid"]] = r["cnt"]
-            except Exception:
-                pass
+            except Exception as exc:
+                # Neo4j 不可用属可降级场景，但统计会变成 0；留痕便于排查「节点数一直为 0」
+                _logger.warning("课程列表图谱计数失败，已跳过: %s", exc)
 
         member_counts = sql_db.member_counts_by_course(cids)
 

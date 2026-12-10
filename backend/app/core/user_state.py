@@ -37,8 +37,32 @@ def invalidate_user_state(user_id: int | None = None) -> None:
             _cache.pop(int(user_id), None)
 
 
+def invalidate_tenant_state(tenant_id: int | None = None) -> int:
+    """失效某一租户下所有账号的缓存，返回清理条数。
+
+    租户停用/启用后必须调用：`load_user_state` 的 30s TTL 只按账号粒度失效，
+    若不清这里，停用后该租户用户最长 30s 内仍能带着旧缓存通过鉴权。
+    仅清本进程缓存；多 worker 部署下其它进程仍按 TTL 收敛（与账号停用同口径）。
+    """
+    if tenant_id is None:
+        return 0
+    tid = int(tenant_id)
+    removed = 0
+    with _lock:
+        for uid, (_ts, state) in list(_cache.items()):
+            if state and state.get("tenant_id") == tid:
+                _cache.pop(uid, None)
+                removed += 1
+    return removed
+
+
 def load_user_state(user_id: int) -> dict | None:
-    """读取账号态 `{username, role, is_active, must_change_password, token_version}`。"""
+    """读取账号态 `{username, role, is_active, must_change_password, token_version,
+    tenant_id, tenant_active}`。
+
+    `tenant_active`：平台管理员（tenant_id 为 None）恒为 True；普通账号在租户
+    缺失或 status != 1 时为 False，由 `get_current_user` 拒绝访问。
+    """
     uid = int(user_id)
     now = time.monotonic()
     with _lock:
@@ -46,7 +70,7 @@ def load_user_state(user_id: int) -> dict | None:
         if hit is not None and now - hit[0] < USER_STATE_TTL:
             return hit[1]
 
-    row = sql_db.get_user_by_id(uid)
+    row = sql_db.get_user_auth_state(uid)
     state = None if not row else {
         "username": row.get("username") or "",
         "role": (row.get("role") or "").strip(),
@@ -55,7 +79,18 @@ def load_user_state(user_id: int) -> dict | None:
         "token_version": int(row.get("token_version") or 0),
         # 租户以库内值为权威（JWT 的 tid 仅方便排查，不参与鉴权）
         "tenant_id": (int(row["tenant_id"]) if row.get("tenant_id") is not None else None),
+        "tenant_active": _tenant_active(row),
     }
     with _lock:
         _cache[uid] = (now, state)
     return state
+
+
+def _tenant_active(row: dict) -> bool:
+    """租户可用性：平台管理员（tenant_id 为 NULL）跨租户放行；其余要求 status=1。
+
+    租户行缺失按停用处理（fail-safe），避免数据异常时把用户放进一个不存在的租户。
+    """
+    if row.get("tenant_id") is None:
+        return True
+    return int(row.get("tenant_status") or 0) == 1

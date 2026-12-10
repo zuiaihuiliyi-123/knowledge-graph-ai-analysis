@@ -262,7 +262,7 @@ npm run build      # 输出 dist/
 
 关系库的表结构由 **Alembic** 管理：`0001_baseline`（当前结构基线）→ `0002_ai_usage`（AI 用量账本）→ `0003_tenants`（多租户）。新变更在 `versions/` 下追加 revision；旧库（有业务表但无 `alembic_version`）会在启动时先跑一次旧的幂等迁移对齐结构，再自动 `stamp` 到最新版本。
 
-- **多租户 MVP**：`tenants` 表 + `t_user.tenant_id` / `t_course.tenant_id`；跨租户的课程详情、公开课发现、加课码/申请/邀请一律拒绝。平台管理员 `tenant_id=NULL` 可跨租户治理（管理端全平台查询是明确的 MVP 例外）。
+- **多租户 MVP**：`tenants` 表 + `t_user.tenant_id` / `t_course.tenant_id`；跨租户的课程详情、公开课发现、加课码/申请/邀请一律拒绝。平台管理员 `tenant_id=NULL` 可跨租户治理。管理端「租户管理」页支持新建/启停租户、调整用户与课程归属；**停用租户后该租户账号立即无法登录，已登录会话在下一次请求被拒绝**，默认租户 1 禁止停用。管理端全平台查询仍是明确的 MVP 例外。
 - **AI 用量账本**：`t_ai_usage` 记录每条真实 LLM / Embedding 调用的 token（含 user/course/document/operation/source；上游未返回 usage 时 `reported=0`，不伪造 0）。
 
 两者之间没有分布式事务，删除课程 / 文档时需要在两侧显式级联清理。SQLite 库文件与上传文件均不纳入版本库。

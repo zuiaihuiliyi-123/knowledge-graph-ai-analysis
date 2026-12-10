@@ -118,6 +118,17 @@
                 </div>
                 <!-- 结果不完整（截断 / 中断）时明确说明，不假装完整 -->
                 <div v-if="m.role === 'ai' && m.note && !m.streaming" class="ai-note">{{ m.note }}</div>
+                <!-- 向量检索不可用、已降级为关键词匹配：与主问答页同口径提示 -->
+                <div
+                  v-if="m.role === 'ai' && !m.streaming && m.retrievalMode && m.retrievalMode !== 'vector'"
+                  class="ai-degraded"
+                >
+                  <el-icon><WarningFilled /></el-icon>
+                  <span v-if="m.retrievalMode === 'keyword'">
+                    当前向量检索不可用，已降级为关键词匹配，回答仅供参考。
+                  </span>
+                  <span v-else>未检索到课程知识点，本回答基于通用知识生成，仅供参考。</span>
+                </div>
                 <div v-if="m.role === 'ai' && m.sources && m.sources.length" class="ai-sources">
                   <div class="ai-sources-title">参考来源 · 课程知识库</div>
                   <div v-for="(s, j) in m.sources" :key="s.kp_id || s.name || j" class="ai-source-item">
@@ -159,7 +170,7 @@
 
 <script setup>
 import { ref, nextTick, computed, watch } from 'vue'
-import { Close, Plus, Top, VideoPause } from '@element-plus/icons-vue'
+import { Close, Plus, Top, VideoPause, WarningFilled } from '@element-plus/icons-vue'
 import { useAppStore } from '../stores/app'
 import { useAiChatStore } from '../stores/aiChat'
 import { renderMarkdown } from '../utils/markdown'
@@ -731,6 +742,25 @@ watch(() => messages.value.length, () => {
   margin-top: 6px;
   font-size: 11px;
   color: #f0c98a;
+}
+
+/* 检索降级提示（与主问答页同口径） */
+.ai-degraded {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #f0c98a;
+  background: rgba(240, 201, 138, 0.08);
+  border: 1px solid rgba(240, 201, 138, 0.25);
+  border-radius: 6px;
+}
+.ai-degraded .el-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 /* 引用来源 */

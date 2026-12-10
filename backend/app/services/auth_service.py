@@ -150,6 +150,13 @@ class AuthService:
             return AuthService._fail(2002, "用户名或密码错误")
         if not db_user.get("is_active", 1):
             return AuthService._fail(2004, "该账号已注销，无法登录")
+        # 租户停用 = 整个组织下线：平台管理员（tenant_id 为 NULL）不受此限。
+        tenant_id = db_user.get("tenant_id")
+        if tenant_id is not None:
+            tenant = sql_db.get_tenant(int(tenant_id))
+            if not tenant or int(tenant.get("status") or 0) != 1:
+                return AuthService._fail(
+                    2007, "该账号所属组织（租户）已停用，请联系平台管理员")
 
         profile = sql_db.get_user_profile(db_user["user_id"]) or {}
 

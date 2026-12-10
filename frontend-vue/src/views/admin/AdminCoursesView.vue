@@ -38,6 +38,21 @@
           <el-option label="已下架" value="hidden" />
           <el-option label="已归档" value="archived" />
         </el-select>
+        <el-select
+          v-model="query.tenant_id"
+          placeholder="全部租户"
+          clearable
+          filterable
+          style="width: 170px"
+          @change="search"
+        >
+          <el-option
+            v-for="t in tenants"
+            :key="t.tenant_id"
+            :label="t.status === 1 ? t.name : `${t.name}（已停用）`"
+            :value="t.tenant_id"
+          />
+        </el-select>
         <el-select v-model="query.is_public" placeholder="全部可见性" clearable style="width: 130px" @change="search">
           <el-option label="公开" :value="1" />
           <el-option label="非公开" :value="0" />
@@ -67,6 +82,14 @@
               <el-tag v-if="row.teacher_active === 0" size="small" type="danger" effect="plain" class="ml4">已禁用</el-tag>
             </template>
             <el-tag v-else size="small" type="warning" effect="plain">无负责人</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="租户" min-width="130">
+          <template #default="{ row }">
+            <span>{{ row.tenant_name || row.tenant_code || `#${row.tenant_id}` }}</span>
+            <el-tag v-if="row.tenant_status === 0" size="small" type="danger" effect="plain" class="ml4">
+              已停用
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="member_count" label="成员" width="90" sortable="custom">
@@ -164,6 +187,7 @@
         <div class="detail-actions">
           <el-button size="small" @click="openGovernance(detail.course)">课程治理</el-button>
           <el-button size="small" @click="openTransfer(detail.course)">转移负责人</el-button>
+          <el-button size="small" @click="openTenant(detail.course)">调整租户</el-button>
           <el-button size="small" type="danger" plain @click="tryDelete(detail.course)">删除课程</el-button>
         </div>
 
@@ -178,6 +202,7 @@
         <el-divider content-position="left">概览</el-divider>
         <div class="kv-grid">
           <div class="kv"><span class="kv-k">创建教师</span><span class="kv-v">{{ detail.course.teacher_name || '—' }}</span></div>
+          <div class="kv"><span class="kv-k">所属租户</span><span class="kv-v">{{ detail.course.tenant_name || detail.course.tenant_code || `#${detail.course.tenant_id}` }}</span></div>
           <div class="kv"><span class="kv-k">课程码</span><span class="kv-v">{{ detail.course.course_code || '—' }}</span></div>
           <div class="kv"><span class="kv-k">加入方式</span><span class="kv-v">{{ joinModeLabel(detail.course.join_mode) }}</span></div>
           <div class="kv"><span class="kv-k">分类</span><span class="kv-v">{{ detail.course.category || '—' }}</span></div>
@@ -356,6 +381,47 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 调整课程租户：课程负责人已有租户时，目标租户必须与之一致 -->
+    <el-dialog v-model="tenantVisible" title="调整课程租户" width="460px" align-center>
+      <p class="dlg-tip">
+        将课程 <b>{{ acting?.course_name }}</b> 的所属租户从
+        {{ acting?.tenant_name || acting?.tenant_code || `#${acting?.tenant_id}` }} 调整为：
+      </p>
+      <el-select v-model="tenantForm.tenant_id" filterable placeholder="选择租户" style="width: 100%">
+        <el-option
+          v-for="t in activeTenants"
+          :key="t.tenant_id"
+          :label="`${t.name}（${t.code}）`"
+          :value="t.tenant_id"
+        />
+      </el-select>
+      <el-alert
+        v-if="acting?.teacher_tenant_id != null"
+        class="dlg-alert"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="课程负责人已隶属于某个租户：课程租户必须与负责人租户一致；如需跨租户请先转移负责人。"
+      />
+      <el-alert
+        v-else
+        class="dlg-alert"
+        type="info"
+        :closable="false"
+        show-icon
+        title="课程下的文档、成员与学习记录会随课程保留，但跨租户成员将失去访问权。"
+      />
+      <template #footer>
+        <el-button @click="tenantVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="submitting"
+          :disabled="!tenantForm.tenant_id"
+          @click="submitTenant"
+        >确认调整</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -381,6 +447,7 @@ const teachers = ref([])
 
 const query = reactive({
   keyword: '', teacher_id: null, governance_status: '', is_public: null,
+  tenant_id: null,
   page: 1, page_size: 20, sort_by: 'course_id', sort_order: 'desc',
 })
 
@@ -393,6 +460,12 @@ const govVisible = ref(false)
 const transferVisible = ref(false)
 const govForm = reactive({ note: '' })
 const transferForm = reactive({ teacher_id: null })
+
+// 租户下拉与调整（来自 /admin/options，仅启用中的租户可迁入）
+const tenants = ref([])
+const tenantVisible = ref(false)
+const tenantForm = reactive({ tenant_id: null })
+const activeTenants = computed(() => tenants.value.filter((t) => t.status === 1))
 
 const fmtTime = (t) => formatDateTime(t)
 const fmtDate = (t) => (t ? String(t).slice(0, 10) : '—')
@@ -479,8 +552,9 @@ async function loadOptions() {
   try {
     const data = await api.adminOptions()
     teachers.value = data.teachers || []
+    tenants.value = data.tenants || []
   } catch {
-    // 教师下拉失败不阻断列表加载（筛选仍可用关键词）
+    // 下拉失败不阻断列表加载（筛选仍可用关键词）
   }
 }
 
@@ -511,6 +585,7 @@ function reset() {
   query.teacher_id = null
   query.governance_status = ''
   query.is_public = null
+  query.tenant_id = null
   query.sort_by = 'course_id'
   query.sort_order = 'desc'
   search()
@@ -586,6 +661,29 @@ async function submitTransfer() {
     await refreshDetail()
   } catch (e) {
     ElMessage.error(e?.message || '转移失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+// ---- 调整租户 ----
+function openTenant(course) {
+  acting.value = course
+  tenantForm.tenant_id = course.tenant_id ?? activeTenants.value[0]?.tenant_id ?? null
+  tenantVisible.value = true
+}
+
+async function submitTenant() {
+  if (!tenantForm.tenant_id) return
+  submitting.value = true
+  try {
+    await api.adminSetCourseTenant(acting.value.course_id, tenantForm.tenant_id)
+    ElMessage.success('课程租户已调整')
+    tenantVisible.value = false
+    await load()
+    await refreshDetail()
+  } catch (e) {
+    ElMessage.error(e?.message || '调整课程租户失败')
   } finally {
     submitting.value = false
   }

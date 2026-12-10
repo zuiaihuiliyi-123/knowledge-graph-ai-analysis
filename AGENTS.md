@@ -49,7 +49,7 @@ curl http://localhost:8000/health
 
 | 类型 | 位置 | 说明 |
 |---|---|---|
-| 自动化测试套件 | `backend/tests/` | pytest（单元 + 集成 + 方言/缓存层），**零外部依赖、不碰真实库**，`cd backend && python -m pytest tests -q`（232 用例约 16s） |
+| 自动化测试套件 | `backend/tests/` | pytest（单元 + 集成 + 方言/缓存层），**零外部依赖、不碰真实库**，`cd backend && python -m pytest tests -q`（292 用例约 24s） |
 | 端到端验证脚本 | `backend/test_*.py` | 自带断言、输出 `通过 N/M`，直接 `python test_xxx.py` 运行。多数会**真写 app.db 与 Neo4j 并自清** |
 | 评测脚本 | `backend/eval_*.py` | 知识抽取准确率 / ANN 对比 / 布隆过滤器等，只读，结果落 `backend/eval_data/*.json` |
 | 前端 e2e | `frontend-vue/tests/*.spec.ts` | Playwright，14 个 spec |
@@ -77,7 +77,7 @@ curl http://localhost:8000/health
   - SiliconFlow（`EMBEDDING_API_BASE`，`BAAI/bge-m3`）—— 向量化。**DeepSeek 没有 embedding 接口，这步无法用 DeepSeek**
 - 图谱模型：节点标签 **`KnowledgePoint`**；MERGE 键 **`(course_id, document_id, name)`**（同课程不同文档的同名知识点互相独立）；`kp_id` 按 (course_id, uuid) 全局唯一，**不是** MERGE key
 - 关系类型是**英文 Cypher 类型**（`PRECEDES` / `CONTAINS` / `RELATED_TO` / `APPLIES_TO`），中文名存在 `relation_type` 属性里（映射见 [database.py:12](backend/app/core/database.py#L12)）。`PathRecommender` 依赖 `PRECEDES` 边做 BFS
-- 鉴权已实现（JWT + `get_current_user`，口令哈希在 [core/security.py](backend/app/core/security.py)）；权限校验走 [core/permissions.py](backend/app/core/permissions.py)，分「课程成员 / 协作教师 / 可访问课程」几档，模块越权检查优先复用它。**多租户 MVP**：`t_user/t_course.tenant_id` + [core/tenancy.py](backend/app/core/tenancy.py)，`Permissions.resolve` 与可访问课程/发现/加课/邀请链路按租户过滤；平台管理员 `tenant_id=NULL` 跨租户
+- 鉴权已实现（JWT + `get_current_user`，口令哈希在 [core/security.py](backend/app/core/security.py)）；权限校验走 [core/permissions.py](backend/app/core/permissions.py)，分「课程成员 / 协作教师 / 可访问课程」几档，模块越权检查优先复用它。**多租户 MVP**：`t_user/t_course.tenant_id` + [core/tenancy.py](backend/app/core/tenancy.py)，`Permissions.resolve` 与可访问课程/发现/加课/邀请链路按租户过滤；平台管理员 `tenant_id=NULL` 跨租户；管理端「租户管理」可新建/启停租户并调整用户/课程归属（`require_platform_admin`），**停用租户会拦截登录与已登录请求**，默认租户 1 禁停
 - 主流程：`api/courses.py` 的 upload 端点串起 解析 → 抽取 → 入图；`api/` 其余模块多为薄封装，业务逻辑在 `services/`
 - **路由已全部收口到 `/api/v1/...`**；`/api/auth`、`/api/kg` 仅作为 deprecated 别名保留一版（不进 OpenAPI），新代码只写 `/api/v1`
 

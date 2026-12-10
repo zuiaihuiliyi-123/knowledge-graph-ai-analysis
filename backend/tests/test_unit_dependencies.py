@@ -34,7 +34,8 @@ def _creds(token):
 
 def _state(**over):
     base = {"is_active": 1, "username": "u42", "role": "teacher",
-            "token_version": 0, "must_change_password": 0, "tenant_id": 1}
+            "token_version": 0, "must_change_password": 0, "tenant_id": 1,
+            "tenant_active": True}
     base.update(over)
     return base
 
@@ -104,6 +105,14 @@ class TestGetCurrentUser:
         assert e.value.status_code == 401
         assert "停用" in e.value.detail
 
+    def test_tenant_disabled_401(self, monkeypatch):
+        """租户停用后，该租户的旧 token 也必须立即失效（等同组织下线）"""
+        _patch_state(monkeypatch, _state(tenant_active=False))
+        with pytest.raises(HTTPException) as e:
+            dep.get_current_user(_request(), _creds(_token()))
+        assert e.value.status_code == 401
+        assert "组织已停用" in e.value.detail
+
     def test_token_version_mismatch_401(self, monkeypatch):
         """改密/登出后 token_version+1，旧 token 立即失效"""
         _patch_state(monkeypatch, _state(token_version=1))
@@ -155,10 +164,12 @@ class TestRequireAdmin:
 
     def test_admin_passes(self, monkeypatch):
         self._patch_db_user(monkeypatch, {"user_id": 42, "username": "root",
-                                          "is_active": 1, "role": "admin"})
+                                          "is_active": 1, "role": "admin",
+                                          "tenant_id": None})
         user = dep.get_current_user(_request(), _creds(_token()))
         admin = dep.require_admin(user)
         assert admin["role"] == "admin" and admin["username"] == "root"
+        assert admin["tenant_id"] is None
 
     @pytest.mark.parametrize("row", [
         None,                                                   # 账号不存在
@@ -171,3 +182,20 @@ class TestRequireAdmin:
         with pytest.raises(HTTPException) as e:
             dep.require_admin(user)
         assert e.value.status_code == 403
+
+
+class TestRequirePlatformAdmin:
+    def _admin(self, tenant_id):
+        return {"user_id": 42, "username": "root", "role": "admin",
+                "tenant_id": tenant_id}
+
+    def test_platform_admin_passes(self):
+        admin = self._admin(None)
+        assert dep.require_platform_admin(admin) is admin
+
+    def test_tenant_admin_rejected_403(self):
+        """非平台管理员（tenant_id 非空）不能管理租户/用户/课程归属"""
+        with pytest.raises(HTTPException) as e:
+            dep.require_platform_admin(self._admin(2))
+        assert e.value.status_code == 403
+        assert "平台管理员" in e.value.detail

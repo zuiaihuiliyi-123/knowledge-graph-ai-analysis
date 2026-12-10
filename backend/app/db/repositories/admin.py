@@ -44,12 +44,14 @@ class AdminMixin:
 
 
     def list_users_admin(self, keyword: str = None, role: str = None, status: str = None,
+                         tenant_id: int = None,
                          page: int = 1, page_size: int = 20,
                          sort_by: str = None, sort_order: str = None):
-        """管理员端用户列表（分页 + 搜索 + 角色/状态筛选 + 排序），返回 (total, rows)。
+        """管理员端用户列表（分页 + 搜索 + 角色/状态/租户筛选 + 排序），返回 (total, rows)。
 
         status：active / disabled（映射 t_user.is_active）。
         LEFT JOIN t_user_profile 取真实姓名/学号/工号参与搜索，缺失资料的用户不会因此丢失。
+        LEFT JOIN tenants 带出租户名与状态：平台管理员 tenant_id 为 NULL，前端显示「平台」。
         """
         where, params = [], []
         if keyword:
@@ -67,9 +69,15 @@ class AdminMixin:
             where.append("u.is_active = 1")
         elif status == "disabled":
             where.append("u.is_active = 0")
+        if tenant_id is not None:
+            where.append("u.tenant_id = ?")
+            params.append(int(tenant_id))
         where_sql = ("WHERE " + " AND ".join(where)) if where else ""
 
-        base = f"FROM t_user u LEFT JOIN t_user_profile p ON p.user_id = u.user_id {where_sql}"
+        base = (f"FROM t_user u "
+                f"LEFT JOIN t_user_profile p ON p.user_id = u.user_id "
+                f"LEFT JOIN tenants tn ON tn.tenant_id = u.tenant_id "
+                f"{where_sql}")
         total = self._query_one(f"SELECT count(*) AS cnt {base}", tuple(params))["cnt"]
 
         order_col = self._ADMIN_USER_SORT.get(sort_by or "", "u.user_id")
@@ -77,7 +85,9 @@ class AdminMixin:
         rows = self._query(
             f"""
             SELECT u.user_id, u.username, u.role, u.display_name, u.email,
-                   u.is_active, u.created_at,
+                   u.is_active, u.created_at, u.tenant_id,
+                   tn.name AS tenant_name, tn.code AS tenant_code,
+                   tn.status AS tenant_status,
                    p.real_name, p.nickname, p.school, p.college,
                    p.student_no, p.teacher_no, p.avatar_url,
                    {self._LAST_ACTIVE_SQL}
@@ -98,11 +108,15 @@ class AdminMixin:
         return self._query_one(
             """
             SELECT u.user_id, u.username, u.role, u.display_name, u.email,
-                   u.is_active, u.created_at, u.updated_at,
+                   u.is_active, u.created_at, u.updated_at, u.tenant_id,
+                   tn.name AS tenant_name, tn.code AS tenant_code,
+                   tn.status AS tenant_status,
                    p.avatar_url, p.real_name, p.nickname, p.gender, p.school, p.college,
                    p.bio, p.student_no, p.major, p.grade, p.class_name,
                    p.teacher_no, p.title, p.research_area
-            FROM t_user u LEFT JOIN t_user_profile p ON p.user_id = u.user_id
+            FROM t_user u
+            LEFT JOIN t_user_profile p ON p.user_id = u.user_id
+            LEFT JOIN tenants tn ON tn.tenant_id = u.tenant_id
             WHERE u.user_id = ?
             """,
             (user_id,),
@@ -221,6 +235,7 @@ class AdminMixin:
     def list_courses_admin(self, keyword: str = None, teacher_id: int = None,
                            category: str = None, is_public: int = None,
                            status: int = None, governance_status: str = None,
+                           tenant_id: int = None,
                            only_without_teacher: bool = False,
                            inactive_days: int = None,
                            page: int = 1, page_size: int = 20,
@@ -258,6 +273,9 @@ class AdminMixin:
         if governance_status:
             where.append("COALESCE(c.governance_status, 'normal') = ?")
             params.append(governance_status)
+        if tenant_id is not None:
+            where.append("c.tenant_id = ?")
+            params.append(int(tenant_id))
         if only_without_teacher:
             where.append(
                 "(c.teacher_id IS NULL OR NOT EXISTS "
@@ -270,7 +288,10 @@ class AdminMixin:
             params.append(f"-{int(inactive_days)} days")
         where_sql = ("WHERE " + " AND ".join(where)) if where else ""
 
-        base = f"FROM t_course c LEFT JOIN t_user u ON c.teacher_id = u.user_id {where_sql}"
+        base = (f"FROM t_course c "
+                f"LEFT JOIN t_user u ON c.teacher_id = u.user_id "
+                f"LEFT JOIN tenants tn ON tn.tenant_id = c.tenant_id "
+                f"{where_sql}")
         total = self._query_one(f"SELECT count(*) AS cnt {base}", tuple(params))["cnt"]
 
         order_col = self._ADMIN_COURSE_SORT.get(sort_by or "", "c.course_id")
@@ -280,6 +301,10 @@ class AdminMixin:
             SELECT c.course_id, c.course_name, c.course_code, c.description,
                    c.teacher_id, c.status, c.is_public, c.join_mode, c.category,
                    c.organization, c.join_code, c.created_at, c.updated_at,
+                   c.tenant_id,
+                   tn.name AS tenant_name, tn.code AS tenant_code,
+                   tn.status AS tenant_status,
+                   u.tenant_id AS teacher_tenant_id,
                    COALESCE(c.governance_status, 'normal') AS governance_status,
                    c.governance_note, c.archived_at,
                    COALESCE(u.display_name, u.username, '') AS teacher_name,
@@ -300,8 +325,13 @@ class AdminMixin:
             f"""
             SELECT c.*, COALESCE(u.display_name, u.username, '') AS teacher_name,
                    u.username AS teacher_username, u.is_active AS teacher_active,
+                   u.tenant_id AS teacher_tenant_id,
+                   tn.name AS tenant_name, tn.code AS tenant_code,
+                   tn.status AS tenant_status,
                    {self._COURSE_AGGREGATE_SQL}
-            FROM t_course c LEFT JOIN t_user u ON c.teacher_id = u.user_id
+            FROM t_course c
+            LEFT JOIN t_user u ON c.teacher_id = u.user_id
+            LEFT JOIN tenants tn ON tn.tenant_id = c.tenant_id
             WHERE c.course_id = ?
             """,
             (course_id,),

@@ -136,6 +136,13 @@ const router = createRouter({
       meta: { title: '课程管理', admin: true },
     },
     {
+      // 租户管理：组织/学校级隔离，仅平台管理员可操作
+      path: '/admin/tenants',
+      name: 'admin-tenants',
+      component: () => import('../views/admin/AdminTenantsView.vue'),
+      meta: { title: '租户管理', admin: true },
+    },
+    {
       path: '/admin/resources',
       name: 'admin-resources',
       component: () => import('../views/admin/AdminResourcesView.vue'),

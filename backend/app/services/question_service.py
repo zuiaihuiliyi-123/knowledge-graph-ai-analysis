@@ -15,6 +15,7 @@
 kp_id 可空（逻辑外键指向 Neo4j KnowledgePoint，用于「推荐知识点 → 直接练题」闭环）。
 """
 import json
+import logging
 
 from ..core.database import db
 from ..core.permissions import Permissions
@@ -27,6 +28,8 @@ from .question_recommender import (
     QuestionRecommender, VALID_MODES as VALID_RECOMMEND_MODES,
 )
 from .vector_index import vector_index
+
+_logger = logging.getLogger(__name__)
 
 # 题型（Scope B：三型客观题自动判分 + 两型主观题教师批改）
 VALID_TYPES = ("SINGLE", "MULTI", "JUDGE", "FILL", "ESSAY")
@@ -1374,8 +1377,9 @@ class PracticeService:
                 kp_names = {r["kp_id"]: r["name"] for r in recs}
                 for it in items:
                     it["kp_name"] = kp_names.get(it.get("kp_id"))
-            except Exception:
-                pass
+            except Exception as exc:
+                # 错题本的知识点名称补全失败时仍返回题目，但名称会缺失；留痕便于排查
+                _logger.warning("错题本知识点名称补全失败，已降级: %s", exc)
 
         return {"ok": True, "code": 0, "message": "success", "data": {
             "course_id": course_id,

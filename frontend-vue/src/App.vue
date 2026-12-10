@@ -213,6 +213,7 @@ import { ElMessageBox } from 'element-plus'
 import {
   HomeFilled, DataAnalysis, Reading, User, UserFilled, EditPen, Notebook, Compass, Fold, Expand, SwitchButton, Share,
   Picture, Lock, CircleClose, Folder, Monitor, Document, Guide, Star, Connection, ChatDotRound, ArrowDown,
+  OfficeBuilding,
 } from '@element-plus/icons-vue'
 import { useAppStore } from './stores/app'
 import { api } from './api'
@@ -278,6 +279,7 @@ const studentMenu = [
 const adminMenu = [
   { path: '/admin', title: '工作台', icon: HomeFilled },
   { path: '/admin/users', title: '用户管理', icon: UserFilled },
+  { path: '/admin/tenants', title: '租户管理', icon: OfficeBuilding },
   { path: '/admin/courses', title: '课程管理', icon: Reading },
   { path: '/admin/resources', title: '资源管理', icon: Folder },
   { path: '/admin/fusion', title: '知识融合', icon: Connection },
@@ -335,6 +337,7 @@ const breadcrumbs = computed(() => {
     '/403': ['无权限'],
     '/admin': ['管理工作台'],
     '/admin/users': ['用户管理'],
+    '/admin/tenants': ['租户管理'],
     '/admin/courses': ['课程管理'],
     '/admin/resources': ['资源管理'],
     '/admin/fusion': ['知识融合'],

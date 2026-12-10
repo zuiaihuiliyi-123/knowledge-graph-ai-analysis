@@ -33,6 +33,18 @@ class TransferCourse(BaseModel):
     teacher_id: int
 
 
+class TenantCreate(BaseModel):
+    """新建租户：编码用于展示与运维标识，名称用于界面展示。"""
+    code: str = Field(..., min_length=2, max_length=32,
+                      pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    name: str = Field(..., min_length=1, max_length=50)
+
+
+class TenantAssign(BaseModel):
+    """把用户或课程划入指定租户。"""
+    tenant_id: int = Field(..., ge=1)
+
+
 class InviteCodeCreate(BaseModel):
     """签发教师注册邀请码。
 
