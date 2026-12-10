@@ -11,6 +11,8 @@ build/
 backend/kgqa_test_*/
 backend/pytest-of-*/
 backend/kgu_*/
+# 手工脚本 test_*.py 被 pytest 收集时在模块顶部 mkdtemp 出来的目录（见 backend/conftest.py）
+backend/kg_*/
 .pytest_cache/
 
 # 虚拟环境
