@@ -12,6 +12,7 @@ from .repositories.learning import LearningMixin
 from .repositories.members import MembersMixin
 from .repositories.practice import PracticeMixin
 from .repositories.questions import QuestionsMixin
+from .repositories.study import StudyMixin
 from .repositories.tenants import TenantsMixin
 from .repositories.usage import UsageMixin
 from .repositories.users import UsersMixin
@@ -29,6 +30,7 @@ class SQLDatabase(
     EmbeddingsMixin,
     QuestionsMixin,
     PracticeMixin,
+    StudyMixin,
     FusionMixin,
     InviteCodesMixin,
     AdminMixin,

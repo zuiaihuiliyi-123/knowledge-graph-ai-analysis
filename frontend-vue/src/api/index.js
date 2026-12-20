@@ -9,7 +9,35 @@ import request from './request'
  *   const list = await api.getDocuments(courseId, { signal })
  * 不传 `options` 时行为与之前完全一致。
  */
+const workPath = t => '/api/v1/study/courses/' + t.course_id + '/tasks/' + t.task_id
 export const api = {
+  messages: () => request.get('/api/v1/study/messages'),
+  readMessages: keys => request.post('/api/v1/study/messages/read', { keys }),
+  announce: (cid, body) => request.post('/api/v1/study/courses/'+cid+'/announcements', body),
+  withdrawAnnouncement: m => request.post('/api/v1/study/courses/'+m.course_id+'/announcements/'+m.announcement_id+'/withdraw'),
+  mastery: (cid, goal) => request.get('/api/v1/study/courses/'+cid+'/mastery', { params: { goal } }),
+  gradebook: (cid, term) => request.get('/api/v1/study/courses/'+cid+'/gradebook',{ params:{term} }),
+  saveGradebook: (cid, data) => request.post('/api/v1/study/courses/'+cid+'/gradebook',data),
+  remind: t => request.post(workPath(t)+'/remind'),
+  readNotice: tid => request.post('/api/v1/study/tasks/'+tid+'/read'),
+  gradeHistory: t => request.get(workPath(t)+'/history'),
+  returnAnswer: (t,id,reason) => request.post(workPath(t)+'/return/'+id,{reason}),
+  suggestGrade: (t,q,id) => request.post(workPath(t)+'/suggest/'+q+'/'+id,{}, {timeout:35000}),
+  practicePlan: (t,q) => request.get(workPath(t)+'/practice/'+q),
+  publishPractice: (t,q,data) => request.post(workPath(t)+'/practice/'+q,data),
+  // 学生工作台与教师布置的课后练习
+  teachingHome: (options = {}) => request.get('/api/v1/study/teaching', options),
+  assignmentReport: (cid, tid, options) => request.get(`/api/v1/study/courses/${cid}/tasks/${tid}/report`, options),
+  assignmentAnswers: (cid, tid, qid, options) =>
+    request.get(`/api/v1/study/courses/${cid}/tasks/${tid}/questions/${qid}`, options),
+  extendTask: (cid, tid, due_ts) => request.post(`/api/v1/study/courses/${cid}/tasks/${tid}/extend`, { due_ts }),
+  studyHome: (options = {}) => request.get('/api/v1/study/home', options),
+  studyTasks: (cid, options = {}) => request.get(`/api/v1/study/courses/${cid}/tasks`, options),
+  publishStudyTask: (cid, data) => request.post(`/api/v1/study/courses/${cid}/tasks`, data),
+  withdrawStudyTask: (cid, id) => request.post(`/api/v1/study/courses/${cid}/tasks/${id}/withdraw`),
+  remainingStudyItems: (cid, id, options = {}) => request.get(`/api/v1/study/courses/${cid}/tasks/${id}`, options),
+  reviewQuestion: (cid, id, options = {}) => request.get(`/api/v1/study/courses/${cid}/reviews/${id}`, options),
+
   // ---- 用户认证（后端 canonical：/api/v1/auth；旧 /api/auth 仅保留兼容别名） ----
   login: (data) => request.post('/api/v1/auth/login', data),
   register: (data) => request.post('/api/v1/auth/register', data),
@@ -281,8 +309,8 @@ export const api = {
   getGradingSummary: (courseId, options = {}) =>
     request.get('/api/v1/grading/summary', { params: { course_id: courseId }, ...options }),
   /** 单题批改（score 0~100，>=60 记为答对；允许重批覆盖） */
-  gradeAnswer: (recordId, score, comment) =>
-    request.post(`/api/v1/grading/${recordId}`, { score, comment }),
+  gradeAnswer: (recordId, score, comment, task_id, reason) =>
+    request.post(`/api/v1/grading/${recordId}`, { score, comment, task_id, reason }),
   /** 批量批改（同一分数与评语） */
   gradeAnswersBatch: (recordIds, score, comment) =>
     request.post('/api/v1/grading/batch', { record_ids: recordIds, score, comment }),
@@ -294,8 +322,8 @@ export const api = {
   /** 智能推荐出题（按学情选卷；返回体含 reason/bucket_label，同样不含答案） */
   recommendQuestions: (payload = {}) => request.post('/api/v1/practice/recommend', payload),
   /** 提交作答：服务端判分并返回正确答案与解析 */
-  submitAnswer: (questionId, userAnswer) =>
-    request.post('/api/v1/practice/submit', { question_id: questionId, user_answer: userAnswer }),
+  submitAnswer: (questionId, userAnswer, taskId) =>
+    request.post('/api/v1/practice/submit', { question_id: questionId, user_answer: userAnswer, task_id: taskId }),
   /** 我的答题记录（onlyWrong=true 仅错误记录） */
   getAnswerRecords: (params = {}, options = {}) =>
     request.get('/api/v1/practice/records', { params, ...options }),

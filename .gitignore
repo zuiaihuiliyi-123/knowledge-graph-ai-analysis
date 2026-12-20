@@ -113,3 +113,6 @@ backend/data/sample_docs/openstax_*/*.pdf
 
 # 演示视频压缩包（84MB，仅保留本地，不入库）
 docs/作品材料/S4 项目演示视频/
+
+# 本地教学演示库和讲义
+backend/data/learning_demo/

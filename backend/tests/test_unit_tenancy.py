@@ -62,6 +62,6 @@ class TestTenancyMigration:
         cfg = migrate._alembic_config(db)
         command.stamp(cfg, "0001_baseline")
 
-        db.init_tables()                     # versioned：0001 -> 0002 -> 0003
+        db.init_tables()                     # 从旧版本升级到当前版本
 
-        assert migrate.current_revision(db) == "0003_tenants"
+        assert migrate.current_revision(db) == "0006_learning_hub"

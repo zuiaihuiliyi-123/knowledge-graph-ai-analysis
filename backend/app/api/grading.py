@@ -84,5 +84,5 @@ def grade_one(record_id: int, body: GradeRequest,
                     current_user: dict = Depends(require_teacher)):
     """单题批改：0~100 分（>=60 记为答对），可附评语；允许重批（覆盖旧分）"""
     return _wrap(GradingService.grade_one(
-        current_user["user_id"], record_id, body.score, body.comment,
+        current_user["user_id"], record_id, body.score, body.comment, task_id=body.task_id, reason=(body.reason or "").strip()[:300],
     ))

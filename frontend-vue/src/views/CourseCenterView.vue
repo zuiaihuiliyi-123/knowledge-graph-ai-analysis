@@ -506,19 +506,18 @@ async function doJoin() {
     }
     joinCode.value = ''
     joinReason.value = ''
+    // 立即切换并由 onTabChange 刷新列表，避免慢请求完成后覆盖学生新选的标签。
+    if (!isTeacher.value) {
+      activeTab.value = 'mine'
+      onTabChange('mine')
+      return
+    }
     await loadMine()
     if (data.status === 'approved') {
       // 教师加入其他教师的课程后，课程会出现在「课程管理」列表里：
       // 刷新全局课程缓存并带他过去，避免加入成功却不知道去哪里找。
       await store.fetchCourses(true).catch(() => {})
-      if (isTeacher.value) {
-        router.push({ path: '/teacher', query: { tab: 'courses' } })
-        return
-      }
-    }
-    if (!isTeacher.value) {
-      activeTab.value = 'mine'
-      onTabChange('mine')
+      router.push({ path: '/teacher', query: { tab: 'courses' } })
     }
   } catch (e) {
     // 后端对「码无效 / 已关闭加入 / 已是成员」都给了明确中文提示，直接透出

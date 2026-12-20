@@ -160,7 +160,7 @@ function safeRedirect() {
   if (typeof target === 'string' && target.startsWith('/') && !target.startsWith('//')) {
     return target
   }
-  return '/course-center?tab=mine'
+  return '/'
 }
 
 async function handleRegister() {

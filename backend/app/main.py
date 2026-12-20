@@ -23,7 +23,7 @@ from .core.sql_database import sql_db
 from .services.document_service import DocumentService
 from .api import (auth, courses, knowledge_graph, qa, learning_path, graph, documents,
                   learning, dashboard, favorites, teacher,
-                  course_members, invites, profile, questions, practice, grading,
+                  course_members, invites, profile, questions, practice, grading, study,
                   admin, admin_fusion)
 
 logging.basicConfig(
@@ -257,6 +257,7 @@ app.include_router(profile.router)
 # 题库：教师手动出题 + 学生练习（合作者 PR #3）
 app.include_router(questions.router)
 app.include_router(practice.router)
+app.include_router(study.router)
 # 题库 Scope B：主观题（填空/解答）教师批改
 app.include_router(grading.router)
 # 管理员端：平台治理 / 用户管理 / 课程治理 / 资源管理 / 系统监控 / 审计日志

@@ -131,7 +131,7 @@ function safeRedirect() {
   if (typeof target === 'string' && target.startsWith('/') && !target.startsWith('//')) {
     return target
   }
-  return store.isAdmin ? '/admin' : '/course-center?tab=mine'
+  return '/'
 }
 
 async function handleLogin() {

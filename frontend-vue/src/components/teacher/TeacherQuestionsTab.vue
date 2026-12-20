@@ -183,6 +183,9 @@
           <el-button :icon="Star" @click="favoritesVisible = true">题目收藏情况</el-button>
         </div>
 
+        <StudyTaskPublisher v-if="active" :key="courseId" :course-id="courseId"
+          :course-name="courseName" :rows="selectedRows" @published="clearSelection" />
+
         <!-- 批量操作条：勾选后出现 -->
         <div v-if="selectedRows.length" class="batch-bar">
           <span class="batch-count">已选 <b>{{ selectedRows.length }}</b> 道题</span>
@@ -295,6 +298,7 @@ import { ref, toRef } from 'vue'
 import {
   Collection, Aim, WarningFilled, CircleCheckFilled, Files, Refresh, Plus, MagicStick, Upload, Star, Search,
 } from '@element-plus/icons-vue'
+import StudyTaskPublisher from './StudyTaskPublisher.vue'
 import TeacherCoursePicker from './TeacherCoursePicker.vue'
 import QuestionFormDialog from './QuestionFormDialog.vue'
 import AutoLabelDialog from './AutoLabelDialog.vue'

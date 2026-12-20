@@ -743,4 +743,127 @@ _SCHEMA_SQL = [
     "CREATE INDEX IF NOT EXISTS idx_ai_usage_course_time ON t_ai_usage(course_id, created_at);",
     "CREATE INDEX IF NOT EXISTS idx_ai_usage_op_time ON t_ai_usage(operation, created_at);",
     "CREATE INDEX IF NOT EXISTS idx_ai_usage_tenant_time ON t_ai_usage(tenant_id, created_at);",
+
+    # 课后练习引用现有题库。课程、题目或作答删除时，同时清理对应关联。
+    """
+    CREATE TABLE IF NOT EXISTS t_study_task (
+        task_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        due_ts INTEGER NOT NULL,
+        created_by INTEGER NOT NULL,
+        question_count INTEGER NOT NULL,
+        withdrawn INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_study_task_course ON t_study_task(course_id, due_ts);",
+    """
+    CREATE TABLE IF NOT EXISTS t_study_task_item (
+        task_id INTEGER NOT NULL,
+        question_id INTEGER NOT NULL,
+        sort_no INTEGER NOT NULL,
+        PRIMARY KEY (task_id, question_id),
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE,
+        FOREIGN KEY (question_id) REFERENCES t_question(question_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_task_item_question ON t_study_task_item(question_id);",
+    """
+    CREATE TABLE IF NOT EXISTS t_study_task_answer (
+        task_id INTEGER NOT NULL,
+        question_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        record_id INTEGER NOT NULL UNIQUE,
+        PRIMARY KEY (task_id, question_id, user_id),
+        FOREIGN KEY (task_id, question_id) REFERENCES t_study_task_item(task_id, question_id) ON DELETE CASCADE,
+        FOREIGN KEY (record_id) REFERENCES t_answer_record(record_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_task_paper (
+        task_id INTEGER NOT NULL,
+        question_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL,
+        document_id INTEGER,
+        kp_id TEXT,
+        stem TEXT NOT NULL,
+        q_type TEXT NOT NULL,
+        difficulty INTEGER,
+        options TEXT,
+        answer TEXT,
+        analysis TEXT,
+        PRIMARY KEY (task_id, question_id),
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_task_student (
+        task_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        username TEXT,
+        display_name TEXT,
+        student_no TEXT,
+        reminded INTEGER NOT NULL DEFAULT 0,
+        seen INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (task_id, user_id),
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_task_return (
+        record_id INTEGER PRIMARY KEY,
+        task_id INTEGER NOT NULL,
+        teacher_id INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        returned_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_grade_event (
+        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        record_id INTEGER NOT NULL,
+        teacher_id INTEGER NOT NULL,
+        old_score REAL,
+        new_score REAL NOT NULL,
+        old_comment TEXT,
+        new_comment TEXT,
+        reason TEXT,
+        changed_at TEXT NOT NULL,
+        FOREIGN KEY (record_id) REFERENCES t_answer_record(record_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_grade_plan (
+        course_id INTEGER NOT NULL,
+        term TEXT NOT NULL,
+        weights TEXT NOT NULL,
+        PRIMARY KEY (course_id, term),
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+
+    """
+    CREATE TABLE IF NOT EXISTS t_announcement (
+        announcement_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        author_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_ts INTEGER NOT NULL,
+        withdrawn INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_message_read (
+        user_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL,
+        message_key TEXT NOT NULL,
+        PRIMARY KEY (user_id, course_id, message_key),
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES t_user(user_id) ON DELETE CASCADE
+    )
+    """,
 ]

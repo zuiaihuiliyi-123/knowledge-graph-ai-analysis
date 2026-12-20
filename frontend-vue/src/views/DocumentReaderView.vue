@@ -308,6 +308,8 @@ const courseName = computed(() => {
 })
 
 const backText = computed(() => {
+  if (from === 'mastery') return '返回学习路径'
+  if (from === 'study-home') return '返回今日学习'
   if (from === 'teacher-graph') return '返回图谱管理'
   return from === 'teacher' ? '返回课程管理' : '返回课程'
 })
@@ -747,6 +749,8 @@ async function onDocumentChange() {
 // ---------------- 导航 / 工具 ----------------
 
 function goBack() {
+  if (from === 'mastery') return router.push({ name:'mastery', query:{course_id:courseId, goal:route.query.goal} })
+  if (from === 'study-home') return router.push({ name: 'study-home' })
   // 从图谱管理进来的，回到原文档的图谱——否则读完原文再想改知识点，
   // 得从文档列表重新点一遍课程和文档。docId 用当前值：阅读器内换过文档时
   // 该值已被 replace 更新（switchDocument 保留了 query），与「查看图谱」对称。

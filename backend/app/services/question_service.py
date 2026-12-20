@@ -198,6 +198,24 @@ def _public_view(question: dict, favorited: bool = False) -> dict:
     }
 
 
+def _valid_task_answer(question, answer):
+    """课后练习每题只有一次提交机会，阻止空答案或题型不匹配。"""
+    kind = question["q_type"]
+    if kind == "ESSAY":
+        return isinstance(answer, str) and 0 < len(answer.strip()) <= 4000
+    if kind == "JUDGE":
+        return answer in ("true", "false")
+    keys = {str(o["key"]) for o in _public_view(question)["options"]}
+    if kind == "FILL":
+        return (isinstance(answer, dict) and set(answer) <= keys
+                and all(isinstance(v, str) and len(v) <= 4000 for v in answer.values())
+                and any(v.strip() for v in answer.values()))
+    if kind == "MULTI":
+        return (isinstance(answer, list) and 0 < len(answer) <= len(keys)
+                and all(isinstance(v, str) and v in keys for v in answer))
+    return isinstance(answer, str) and answer in keys
+
+
 def grade(question: dict, user_answer) -> dict:
     """判分分发（Scope B），返回 {is_correct, score, grade_status, pending, correct_answer, analysis}。
 
@@ -711,6 +729,8 @@ class QuestionService:
                 "hint": f"该题已有 {answered} 条学生作答记录，已停用（移出出题池）而未物理删除",
             }}
 
+        if sql_db._query_one("SELECT 1 FROM t_task_paper WHERE question_id=?", (question_id,)):
+            return {"ok": False, "code": 4009, "message": "已发布作业引用此题，请改用停用"}
         removed = sql_db.delete_question(question_id)
         return {"ok": True, "code": 0, "message": "success", "data": {
             "question_id": question_id,
@@ -1233,15 +1253,15 @@ class PracticeService:
 
     @staticmethod
     def submit(user_id: int, question_id: int, user_answer,
-               current_user: dict = None) -> dict:
+               current_user: dict = None, task_id: int | None = None) -> dict:
         """提交作答：服务端判分 → 落答题记录 → 返回正确答案与解析（答案解析仅此路径下发）。
 
         current_user 非空时按题目所属课程校验成员关系；内部调用（测试/批处理）不传时
         保持原有行为。`/submit` 是唯一下发标准答案的练习接口，路由必须传 current_user。
         """
-        question = sql_db.get_question(question_id)
+        question = sql_db.paper_question(task_id, question_id) if task_id is not None else sql_db.get_question(question_id)
         if question is None:
-            return {"ok": False, "code": 2002, "message": f"题目不存在: question_id={question_id}"}
+            return {"ok": False, "code": 2002, "message": "题目不属于该作业或不存在"}
         if current_user is not None:
             perm = Permissions.require_course_content(int(question["course_id"]), current_user)
             if not perm["ok"]:
@@ -1249,6 +1269,11 @@ class PracticeService:
         if not question["is_active"]:
             return {"ok": False, "code": 2004, "message": "该题已停用，无法作答"}
 
+        if task_id is not None:
+            if not current_user or current_user["role"] != "student":
+                return {"ok": False, "code": 4003, "message": "仅学生可提交课后练习"}
+            if not _valid_task_answer(question, user_answer):
+                return {"ok": False, "code": 4001, "message": "请按题目要求填写答案"}
         result = grade(question, user_answer)
         pending = bool(result.get("pending"))
         record_id = sql_db.add_answer_record(
@@ -1256,8 +1281,10 @@ class PracticeService:
             document_id=question.get("document_id"), question_id=question_id,
             user_answer=user_answer, is_correct=result["is_correct"],
             score=result["score"], grade_source="AUTO",
-            grade_status=result.get("grade_status", "GRADED"),
+            grade_status=result.get("grade_status", "GRADED"), task_id=task_id,
         )
+        if record_id is None:
+            return {"ok": False, "code": 4009, "message": "该题已提交或练习已结束，请刷新工作台"}
         return {"ok": True, "code": 0, "message": "success", "data": {
             "record_id": record_id,
             "question_id": question_id,

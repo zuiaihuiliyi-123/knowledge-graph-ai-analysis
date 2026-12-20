@@ -978,6 +978,9 @@ class DocumentService:
         （均按 course_id + document_id 限定）。
         """
         doc_id = doc["doc_id"]
+        if sql_db._query_one("""SELECT 1 FROM t_task_paper p JOIN t_question q ON p.question_id=q.question_id
+                WHERE p.document_id=? OR q.document_id=?""", (doc_id,doc_id)):
+            return {"ok": False, "code": 4009, "message": "已发布作业依赖此资料，无法删除"}
         cid = doc["course_id"]
 
         # 正在后台处理时拒绝删除：删除先删图、后台任务随后继续入图，节点会写进

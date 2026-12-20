@@ -109,7 +109,7 @@ def submit_answer(body: SubmitRequest, current_user: dict = Depends(get_current_
     否则任意登录用户拿一个 question_id 就能把别人课程的答案一问一问套出来。
     """
     return _wrap(PracticeService.submit(
-        current_user["user_id"], body.question_id, body.user_answer, current_user,
+        current_user["user_id"], body.question_id, body.user_answer, current_user, task_id=body.task_id,
     ))
 
 

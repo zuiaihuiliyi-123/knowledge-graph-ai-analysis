@@ -1,5 +1,7 @@
 """答题记录、判分与题目收藏。"""
 
+import time
+
 from ..schema import (ANSWER_GRADE_STATUS, MANUAL_GRADE_TYPES)
 from ..connection import _now
 
@@ -44,7 +46,8 @@ class PracticeMixin:
 
     def add_answer_record(self, user_id: int, course_id: int, document_id, question_id: int,
                           user_answer, is_correct: bool, score: float = 0,
-                          grade_source: str = "AUTO", grade_status: str = "GRADED") -> int:
+                          grade_source: str = "AUTO", grade_status: str = "GRADED",
+                          task_id: int | None = None) -> int | None:
         """追加一条答题记录（不覆盖历史，同一题可多次作答）。
 
         grade_status 默认 'GRADED'（客观题提交即判分，与历史行为一致）；
@@ -52,14 +55,35 @@ class PracticeMixin:
         """
         if grade_status not in ANSWER_GRADE_STATUS:
             grade_status = "GRADED"
-        return self._execute(
-            "INSERT INTO t_answer_record "
-            "(user_id, course_id, document_id, question_id, user_answer, is_correct, "
-            " score, grade_source, grade_status, answered_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (user_id, course_id, document_id, question_id, self._json_text(user_answer),
-             1 if is_correct else 0, score, grade_source, grade_status, _now()),
-        )
+        with self._connect() as conn:
+            record_id = conn.execute(
+                "INSERT INTO t_answer_record "
+                "(user_id, course_id, document_id, question_id, user_answer, is_correct, "
+                " score, grade_source, grade_status, answered_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (user_id, course_id, document_id, question_id, self._json_text(user_answer),
+                 1 if is_correct else 0, score, grade_source, grade_status, _now()),
+            ).lastrowid
+            if task_id is not None:
+                # 与原作答同事务。重复提交、撤回、过期或错题号都不能留下多余的作答记录。
+                saved = conn.execute("""
+                    INSERT OR IGNORE INTO t_study_task_answer
+                        (task_id, question_id, user_id, record_id)
+                    SELECT t.task_id, i.question_id, ?, ?
+                    FROM t_study_task t JOIN t_study_task_item i ON t.task_id = i.task_id
+                    WHERE t.task_id = ? AND t.course_id = ? AND i.question_id = ?
+                      AND t.withdrawn = 0 AND t.due_ts > ?
+                      AND EXISTS (SELECT 1 FROM t_task_student s WHERE s.task_id=t.task_id AND s.user_id=?)
+                      AND t.question_count = (
+                          SELECT COUNT(*) FROM t_study_task_item j
+                          JOIN t_task_paper q ON q.question_id = j.question_id AND q.task_id=j.task_id
+                          WHERE j.task_id = t.task_id AND q.course_id = t.course_id
+                      )
+                """, (user_id, record_id, task_id, course_id, question_id, int(time.time()), user_id))
+                if saved.rowcount != 1:
+                    conn.rollback()
+                    return None
+            return record_id
 
 
     def list_answer_records(self, user_id: int, course_id: int = None, document_id=None,
@@ -117,39 +141,49 @@ class PracticeMixin:
     # ---------- 题库：主观题批改（Scope B，就地更新 t_answer_record） ----------
 
     def grade_answer_record(self, record_id: int, score: float, is_correct: bool,
-                            graded_by: int, comment: str = None) -> int:
+                            graded_by: int, comment: str = None, task_id: int | None = None, reason=None) -> int:
         """教师批改单条作答：就地更新（分数/对错/评语/批改痕迹），返回影响行数。
 
         - grade_status 置 GRADED、grade_source 置 TEACHER：与客观题（AUTO）可区分；
         - 允许重批（覆盖旧分与旧评语）——这是「就地更新」方案的既定语义（不留痕）。
         """
+        # 作业连续批改只接受当前名册内的待批题，避免协作教师同时提交时覆盖已保存的分数。
         with self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE t_answer_record SET score = ?, is_correct = ?, grade_status = 'GRADED', "
-                "grade_source = 'TEACHER', graded_by = ?, graded_at = ?, comment = ? "
-                "WHERE record_id = ?",
-                (score, 1 if is_correct else 0, graded_by, _now(), comment, record_id),
-            )
-            conn.commit()
-            return cur.rowcount
+            return self._save_grade(conn, record_id, score, is_correct, graded_by, comment, task_id, reason)
 
+    def _save_grade(self, conn, rid, score, correct, teacher, comment, tid=None, reason=None):
+        # 写锁覆盖读取旧分、改分及审计，避免并发覆盖初批。
+        conn.execute("UPDATE t_answer_record SET record_id=record_id WHERE record_id=?", (rid,))
+        old = conn.execute("""SELECT r.*,a.task_id,t.withdrawn,x.returned_at FROM t_answer_record r
+            LEFT JOIN t_study_task_answer a ON a.record_id=r.record_id
+            LEFT JOIN t_study_task t ON t.task_id=a.task_id
+            LEFT JOIN t_task_return x ON x.record_id=r.record_id WHERE r.record_id=?""",(rid,)).fetchone()
+        if not old or old["returned_at"]:
+            return 0
+        graded = old["grade_status"] == "GRADED"
+        if tid is not None and (old["task_id"] != tid or old["withdrawn"] or (graded and not reason)):
+            return 0
+        stamp = _now()
+        conn.execute("""UPDATE t_answer_record SET score=?,is_correct=?,grade_status='GRADED',
+            grade_source='TEACHER',graded_by=?,graded_at=?,comment=? WHERE record_id=?""",
+            (score,int(correct),teacher,stamp,comment,rid))
+        conn.execute("""INSERT INTO t_grade_event(record_id,teacher_id,old_score,new_score,
+            old_comment,new_comment,reason,changed_at) VALUES(?,?,?,?,?,?,?,?)""",
+            (rid,teacher,old["score"] if graded else None,score,old["comment"],comment,
+             reason or ("原批改台改判" if graded else "首次批改"),stamp))
+        return 1
 
     def grade_answer_records_batch(self, record_ids: list, score: float, is_correct: bool,
                                    graded_by: int, comment: str = None) -> int:
-        """批量批改（同一分数与评语），返回实际更新条数；空列表返回 0"""
-        if not record_ids:
-            return 0
-        marks = ", ".join("?" for _ in record_ids)
         with self._connect() as conn:
-            cur = conn.execute(
-                f"UPDATE t_answer_record SET score = ?, is_correct = ?, grade_status = 'GRADED', "
-                f"grade_source = 'TEACHER', graded_by = ?, graded_at = ?, comment = ? "
-                f"WHERE record_id IN ({marks})",
-                (score, 1 if is_correct else 0, graded_by, _now(), comment) + tuple(record_ids),
-            )
-            conn.commit()
-            return cur.rowcount
+            return sum(self._save_grade(conn, rid, score, is_correct, graded_by, comment)
+                       for rid in sorted(set(record_ids)))
 
+    def grading_question(self, record):
+        row = self._query_one("""SELECT p.* FROM t_study_task_answer a
+            JOIN t_task_paper p ON a.task_id=p.task_id AND a.question_id=p.question_id
+            WHERE a.record_id=?""", (record["record_id"],))
+        return row or self.get_question(record["question_id"])
 
     def list_pending_answer_records(self, course_id: int, document_id=None, kp_id: str = None,
                                     kp_ids=None,
@@ -164,10 +198,10 @@ class PracticeMixin:
         document_id 口径与题目列表一致（含课程通用题）。
         参考答案随该接口下发给教师，学生端绝不可复用本方法。
         """
-        where, params = ["r.course_id = ?"], [course_id]
+        where, params = ["r.course_id = ?", "NOT EXISTS (SELECT 1 FROM t_task_return tr WHERE tr.record_id=r.record_id)"], [course_id]
         if status == "GRADED":
             where.append("r.grade_status = 'GRADED'")
-            where.append(f"q.q_type IN ({', '.join('?' for _ in MANUAL_GRADE_TYPES)})")
+            where.append(f"CASE WHEN fp.task_id IS NULL THEN q.q_type ELSE fp.q_type END IN ({', '.join('?' for _ in MANUAL_GRADE_TYPES)})")
             params.extend(MANUAL_GRADE_TYPES)
         elif status == "ALL":
             pass
@@ -184,14 +218,14 @@ class PracticeMixin:
         params.extend([limit, offset])
         return self._query(
             f"""
-            SELECT r.*, q.stem AS stem, q.q_type AS q_type, q.kp_id AS kp_id,
-                   q.options AS question_options,
-                   q.answer AS reference_answer, q.analysis AS analysis,
-                   q.difficulty AS difficulty, q.document_id AS question_document_id,
+            SELECT r.*, CASE WHEN fp.task_id IS NULL THEN q.stem ELSE fp.stem END AS stem, CASE WHEN fp.task_id IS NULL THEN q.q_type ELSE fp.q_type END AS q_type, CASE WHEN fp.task_id IS NULL THEN q.kp_id ELSE fp.kp_id END AS kp_id,
+                   CASE WHEN fp.task_id IS NULL THEN q.options ELSE fp.options END AS question_options,
+                   CASE WHEN fp.task_id IS NULL THEN q.answer ELSE fp.answer END AS reference_answer, CASE WHEN fp.task_id IS NULL THEN q.analysis ELSE fp.analysis END AS analysis,
+                   CASE WHEN fp.task_id IS NULL THEN q.difficulty ELSE fp.difficulty END AS difficulty, CASE WHEN fp.task_id IS NULL THEN q.document_id ELSE fp.document_id END AS question_document_id,
                    COALESCE(u.display_name, u.username, '') AS student_name,
                    u.username AS student_username
             FROM t_answer_record r
-            JOIN t_question q ON q.question_id = r.question_id
+            JOIN t_question q ON q.question_id = r.question_id LEFT JOIN t_study_task_answer ta ON ta.record_id=r.record_id LEFT JOIN t_task_paper fp ON fp.task_id=ta.task_id AND fp.question_id=r.question_id
             LEFT JOIN t_user u ON u.user_id = r.user_id
             WHERE {' AND '.join(where)}
             ORDER BY {order_by}
@@ -205,10 +239,10 @@ class PracticeMixin:
                                      kp_ids=None,
                                      student_id: int = None, status: str = "PENDING") -> int:
         """批改台条数（与 list_pending_answer_records 同一口径，含 status 筛选）"""
-        where, params = ["r.course_id = ?"], [course_id]
+        where, params = ["r.course_id = ?", "NOT EXISTS (SELECT 1 FROM t_task_return tr WHERE tr.record_id=r.record_id)"], [course_id]
         if status == "GRADED":
             where.append("r.grade_status = 'GRADED'")
-            where.append(f"q.q_type IN ({', '.join('?' for _ in MANUAL_GRADE_TYPES)})")
+            where.append(f"CASE WHEN fp.task_id IS NULL THEN q.q_type ELSE fp.q_type END IN ({', '.join('?' for _ in MANUAL_GRADE_TYPES)})")
             params.extend(MANUAL_GRADE_TYPES)
         elif status == "ALL":
             pass
@@ -223,7 +257,7 @@ class PracticeMixin:
             params.append(student_id)
         return self._query_one(
             f"SELECT count(*) AS cnt FROM t_answer_record r "
-            f"JOIN t_question q ON q.question_id = r.question_id "
+            f"JOIN t_question q ON q.question_id = r.question_id LEFT JOIN t_study_task_answer ta ON ta.record_id=r.record_id LEFT JOIN t_task_paper fp ON fp.task_id=ta.task_id AND fp.question_id=r.question_id "
             f"WHERE {' AND '.join(where)}",
             tuple(params),
         )["cnt"]
@@ -237,12 +271,12 @@ class PracticeMixin:
         """
         rows = self._query(
             """
-            SELECT q.q_type AS q_type, r.grade_status AS grade_status,
+            SELECT CASE WHEN fp.task_id IS NULL THEN q.q_type ELSE fp.q_type END AS q_type, r.grade_status AS grade_status,
                    count(*) AS cnt, AVG(r.score) AS avg_score
             FROM t_answer_record r
-            JOIN t_question q ON q.question_id = r.question_id
-            WHERE r.course_id = ?
-            GROUP BY q.q_type, r.grade_status
+            JOIN t_question q ON q.question_id = r.question_id LEFT JOIN t_study_task_answer ta ON ta.record_id=r.record_id LEFT JOIN t_task_paper fp ON fp.task_id=ta.task_id AND fp.question_id=r.question_id
+            WHERE r.course_id = ? AND NOT EXISTS (SELECT 1 FROM t_task_return tr WHERE tr.record_id=r.record_id)
+            GROUP BY CASE WHEN fp.task_id IS NULL THEN q.q_type ELSE fp.q_type END, r.grade_status
             """,
             (course_id,),
         )

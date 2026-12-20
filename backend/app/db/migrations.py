@@ -86,6 +86,23 @@ class MigrationMixin:
         # _legacy_init_tables() 后直接 stamp head，不会跑 0002+ revision。
         self._migrate_ai_usage()
         self._migrate_tenancy()
+        self._migrate_study_tasks()
+        self._migrate_coursework()
+        self._migrate_hub()
+
+    def _migrate_hub(self):
+        self._ensure_schema_tables(("t_announcement", "t_message_read"))
+
+    def _migrate_coursework(self):
+        self._ensure_schema_tables(("t_task_paper", "t_task_student", "t_task_return", "t_grade_event", "t_grade_plan"))
+        with self._connect() as conn:
+            rows = conn.execute("""SELECT t.task_id,t.course_id FROM t_study_task t
+                WHERE NOT EXISTS (SELECT 1 FROM t_task_paper p WHERE p.task_id=t.task_id)""").fetchall()
+            for row in rows:
+                self.freeze_assignment(conn, row["task_id"], row["course_id"], legacy=True)
+
+    def _migrate_study_tasks(self):
+        self._ensure_schema_tables(("t_study_task", "t_study_task_item", "t_study_task_answer"))
 
     def _ensure_schema_tables(self, names):
         """幂等确保若干「新表 + 其索引」存在。
