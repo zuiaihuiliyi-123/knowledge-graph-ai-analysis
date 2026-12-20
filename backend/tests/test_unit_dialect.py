@@ -55,6 +55,16 @@ class TestTranslateDml:
         assert "VALUES(embedding)" in out and "VALUES(updated_at)" in out
         assert "excluded." not in out
 
+    def test_random_function(self):
+        """SQLite 的 RANDOM() 在 MySQL 是 RAND()：出题随机排序漏译会让 /practice/questions 报 1064。"""
+        assert dialect.translate_dml(
+            "SELECT * FROM t_question WHERE course_id = ? ORDER BY RANDOM() LIMIT ?"
+        ) == "SELECT * FROM t_question WHERE course_id = %s ORDER BY RAND() LIMIT %s"
+
+    def test_random_func_case_insensitive(self):
+        assert dialect.translate_dml("SELECT * FROM t ORDER BY random()") == \
+            "SELECT * FROM t ORDER BY RAND()"
+
     def test_now_function(self):
         out = dialect.translate_dml(
             "UPDATE t SET updated_at = datetime('now', 'localtime') WHERE id = ?")

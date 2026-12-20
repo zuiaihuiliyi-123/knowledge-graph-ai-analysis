@@ -15,6 +15,7 @@ MySQL 方言差异的处理口径：
 | `INSERT OR REPLACE INTO`         | `REPLACE INTO` |
 | `ON CONFLICT(cols) DO UPDATE SET x = excluded.x` | `ON DUPLICATE KEY UPDATE x = VALUES(x)`（冲突键由唯一索引决定，列清单省略） |
 | `datetime('now','localtime')`    | `DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%S')`（保持「字符串时间戳」口径，Python 侧有字符串比较） |
+| `RANDOM()`                       | `RAND()`（随机出题排序用；MySQL 无 RANDOM 函数） |
 | `datetime('now','localtime', ?)`（参数如 '-7 days'） | `DATE_SUB(NOW(), INTERVAL n DAY)` 的等价表达式 |
 | `INTEGER PRIMARY KEY AUTOINCREMENT` | `BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY` |
 | 部分唯一索引 `WHERE is_primary=1` | 函数索引 `((CASE WHEN is_primary=1 THEN question_id ELSE NULL END))` |
@@ -50,6 +51,9 @@ _RE_NOW_MODIFIER = re.compile(
 _RE_NOW = re.compile(r"datetime\(\s*'now'\s*,\s*'localtime'\s*\)", re.IGNORECASE)
 _RE_CREATE_INDEX_IF_NOT_EXISTS = re.compile(
     r"CREATE\s+(UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+", re.IGNORECASE)
+# SQLite 的随机函数是 RANDOM()，MySQL 是 RAND()；出题查询（list_practice_questions）
+# 依赖它做随机排序，漏译会在 MySQL 下直接语法错误（1064）。
+_RE_RANDOM_FUNC = re.compile(r"\bRANDOM\s*\(\s*\)", re.IGNORECASE)
 
 # datetime('now','localtime', ?) 的 MySQL 等价：参数形如 '-7 days'（SQLite modifier）。
 # SUBSTRING_INDEX 取数值部分 '-7'，0-(-7)=7，再 DATE_SUB 回推 7 天。
@@ -78,6 +82,7 @@ def translate_dml(sql: str) -> str:
     s = _RE_NOW.sub(_TIMESTAMP_EXPR, s)
     # MySQL（8.0）不支持 CREATE INDEX IF NOT EXISTS，存在性由 migrations 层检查
     s = _RE_CREATE_INDEX_IF_NOT_EXISTS.sub(r"CREATE \1INDEX ", s)
+    s = _RE_RANDOM_FUNC.sub("RAND()", s)
     # 占位符最后统一替换：本项目 SQL 字符串内无字面 '?'（LIKE 模式走参数），安全
     s = s.replace("?", "%s")
     return s
