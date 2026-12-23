@@ -3,7 +3,11 @@
 覆盖点：实体名规范化、全角转半角、置信度解析边界、异常分类、
 JSON 模式拒绝判定、抽取结果结构校验、LLM 输出 JSON 解析兜底。
 """
+import asyncio
+
 import pytest
+
+from app.core.ai_gateway import AIRequestError
 
 from app.services.knowledge_extractor import (
     ExtractionSchemaError, KnowledgeExtractor, _classify_extraction_error,
@@ -130,6 +134,21 @@ class TestClassifyExtractionError:
     def test_generic_api_error_retryable(self):
         etype, _, retryable = _classify_extraction_error(RuntimeError("something broke"))
         assert etype == "api_error" and retryable is True
+
+
+def test_transport_failure_does_not_enter_semantic_retry_loop(monkeypatch):
+    extractor = KnowledgeExtractor()
+    calls = []
+
+    def fail(_text, _json_mode):
+        calls.append(1)
+        raise AIRequestError("rate_limit", retryable=True)
+
+    monkeypatch.setattr(extractor, "_request_completion", fail)
+    result = asyncio.run(extractor.extract("一段用于验证重试层级的课程文本"))
+
+    assert result["entities"] == []
+    assert len(calls) == 1
 
 
 class TestIsJsonModeRejection:

@@ -16,7 +16,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .core.ai_gateway import AIRequestError
 from .core.config import settings
+from .core.usage import UsageLimitExceeded
 from .core import metrics
 from .core.database import db
 from .core.sql_database import sql_db
@@ -228,6 +230,17 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     }.get(msg, msg)
     field = f"「{loc}」" if loc else "请求体"
     return _error_response(422, 4001, f"参数校验失败：{field}{msg}")
+
+
+@app.exception_handler(UsageLimitExceeded)
+async def usage_limit_exception_handler(request: Request, exc: UsageLimitExceeded):
+    return _error_response(429, 4029, str(exc))
+
+
+@app.exception_handler(AIRequestError)
+async def ai_request_exception_handler(request: Request, exc: AIRequestError):
+    status = 429 if exc.kind == "rate_limit" else 503
+    return _error_response(status, 5030, str(exc))
 
 
 @app.exception_handler(Exception)

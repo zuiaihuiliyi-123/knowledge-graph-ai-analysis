@@ -146,7 +146,12 @@ class Settings:
     )
     EXTRACT_CACHE_DIR: str = _resolve_path(os.getenv("EXTRACT_CACHE_DIR", "./data/extract_cache"))
 
-    # ---- AI 用量记账（soft quota：只记录、不拦截） ----
+    # ---- AI 异常、重试与用量控制 ----
+    AI_MAX_RETRIES: int = max(0, int(os.getenv("AI_MAX_RETRIES", "2") or 2))
+    AI_RETRY_BASE_DELAY: float = max(0.0, float(os.getenv("AI_RETRY_BASE_DELAY", "0.5") or 0.5))
+    AI_RETRY_MAX_DELAY: float = max(0.0, float(os.getenv("AI_RETRY_MAX_DELAY", "8") or 8))
+    AI_RETRY_JITTER: float = max(0.0, float(os.getenv("AI_RETRY_JITTER", "0.2") or 0.2))
+
     # 每条真实 LLM/Embedding 响应写一行 t_ai_usage；抽取缓存命中不计费。
     # USAGE_RECORDING=0 可整体关闭（评测/排障时使用）。
     USAGE_RECORDING: bool = (
@@ -158,6 +163,16 @@ class Settings:
         os.getenv("LLM_STREAM_INCLUDE_USAGE", "1").strip().lower()
         not in ("0", "false", "no", "off")
     )
+    # 0 = 不限额。token 按自然日、请求数按滚动一分钟统计；限额的优先级为
+    # 全局 → 租户 → 课程 → 用户，任一维度超限即拒绝，且不会请求供应商。
+    AI_GLOBAL_DAILY_TOKEN_LIMIT: int = max(0, int(os.getenv("AI_GLOBAL_DAILY_TOKEN_LIMIT", "0") or 0))
+    AI_TENANT_DAILY_TOKEN_LIMIT: int = max(0, int(os.getenv("AI_TENANT_DAILY_TOKEN_LIMIT", "0") or 0))
+    AI_COURSE_DAILY_TOKEN_LIMIT: int = max(0, int(os.getenv("AI_COURSE_DAILY_TOKEN_LIMIT", "0") or 0))
+    AI_USER_DAILY_TOKEN_LIMIT: int = max(0, int(os.getenv("AI_USER_DAILY_TOKEN_LIMIT", "0") or 0))
+    AI_GLOBAL_REQUESTS_PER_MINUTE: int = max(0, int(os.getenv("AI_GLOBAL_REQUESTS_PER_MINUTE", "0") or 0))
+    AI_TENANT_REQUESTS_PER_MINUTE: int = max(0, int(os.getenv("AI_TENANT_REQUESTS_PER_MINUTE", "0") or 0))
+    AI_COURSE_REQUESTS_PER_MINUTE: int = max(0, int(os.getenv("AI_COURSE_REQUESTS_PER_MINUTE", "0") or 0))
+    AI_USER_REQUESTS_PER_MINUTE: int = max(0, int(os.getenv("AI_USER_REQUESTS_PER_MINUTE", "0") or 0))
 
     # 断点续跑（阶段 4）：解析文本与抽取结果作为「中间产物」落盘，
     # 进程重启后若产物仍在且与文件一致（sha256 校验），启动恢复就**接着跑**

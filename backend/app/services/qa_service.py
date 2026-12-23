@@ -16,11 +16,12 @@ from typing import List
 
 from openai import OpenAI
 
+from ..core.ai_gateway import AIGateway
 from ..core.config import settings
 from ..core.database import db
 from ..core.metrics import track_llm_call
 from ..core.sql_database import sql_db
-from ..core.usage import current_usage, record_usage
+from ..core.usage import UsageLimitExceeded, current_usage, record_usage
 from .embedding import EmbeddingClient, KnowledgeEmbedder
 from .fusion.rag_bridge import RagFusionView
 from .vector_index import vector_index
@@ -128,9 +129,15 @@ class QAService:
         self.client = OpenAI(
             api_key=settings.LLM_API_KEY,
             base_url=settings.LLM_API_BASE,
+            max_retries=0,
         )
         self.embedder = EmbeddingClient()
         self.indexer = KnowledgeEmbedder()
+
+    @property
+    def ai(self):
+        return AIGateway(
+            self.client, provider="llm", model=settings.LLM_MODEL, operation="qa")
 
     # ---------- 向量检索 ----------
 
@@ -431,7 +438,7 @@ class QAService:
         # 2. 调用 LLM 生成回答
         try:
             with track_llm_call("qa"):
-                response = self.client.chat.completions.create(
+                response = self.ai.chat(
                     model=settings.LLM_MODEL,
                     messages=[
                         {"role": "system", "content": QA_SYSTEM_PROMPT.format(context=context_text)},
@@ -441,8 +448,9 @@ class QAService:
                     max_tokens=1024,
                     timeout=settings.QA_TIMEOUT,
                 )
-                record_usage("llm", response, operation="qa", model=settings.LLM_MODEL)
             answer = response.choices[0].message.content.strip()
+        except UsageLimitExceeded as e:
+            answer = str(e)
         except Exception as e:
             # 对外只返回固定文案，避免把上游 API 地址/模型名/服务器路径暴露给终端用户；
             # 完整堆栈只进服务端日志，排查时按时间点检索。
@@ -512,6 +520,7 @@ class QAService:
             stream = None
             finish_reason = None
             stream_usage = None
+            request_started = False
             try:
                 with track_llm_call("qa_stream"):
                     kwargs = dict(
@@ -529,14 +538,22 @@ class QAService:
                     if settings.LLM_STREAM_INCLUDE_USAGE:
                         kwargs["stream_options"] = {"include_usage": True}
                     try:
-                        stream = self.client.chat.completions.create(**kwargs)
+                        stream = self.ai.stream_chat(usage_ctx=usage_ctx, **kwargs)
                     except Exception as exc:  # noqa: BLE001
-                        if "stream_options" not in kwargs:
+                        detail = str(getattr(exc, "detail", None) or exc).lower()
+                        supported_rejection = (
+                            getattr(exc, "status_code", None) in (400, 422)
+                            or isinstance(exc, TypeError)
+                            or isinstance(getattr(exc, "__cause__", None), TypeError)
+                        )
+                        if "stream_options" not in kwargs or not (
+                                supported_rejection and "stream_options" in detail):
                             raise
-                        # 个别 OpenAI 兼容供应商不认识 stream_options：去掉重试一次
+                        # 仅对明确的参数兼容错误回退；鉴权/限流不额外放大请求。
                         _logger.warning("上游不支持 stream_options，回退无 usage 的流式请求: %s", exc)
                         kwargs.pop("stream_options", None)
-                        stream = self.client.chat.completions.create(**kwargs)
+                        stream = self.ai.stream_chat(usage_ctx=usage_ctx, **kwargs)
+                    request_started = True
                     holder["stream"] = stream
                     for chunk in stream:
                         if getattr(chunk, "usage", None) is not None:
@@ -554,15 +571,18 @@ class QAService:
                 _emit("done", finish_reason)
             except Exception as e:  # noqa: BLE001 - 流式失败必须变成 error 事件，不能吞
                 _logger.warning("流式问答失败: %s", e)
-                _emit("error", str(e))
+                safe_message = (str(e) if isinstance(e, UsageLimitExceeded)
+                                else "抱歉，问答服务暂时不可用，请稍后重试。")
+                _emit("error", safe_message)
             finally:
-                # 上游未返回 usage 时如实标 reported=0，不伪造 token
-                record_usage(
-                    "llm", stream_usage, operation="qa_stream",
-                    model=settings.LLM_MODEL,
-                    reported=1 if stream_usage is not None else 0,
-                    ctx=usage_ctx,
-                )
+                # 建流失败的各次请求已由网关记录；限额预检拒绝不属于外部请求。
+                if request_started:
+                    record_usage(
+                        "llm", stream_usage, operation="qa_stream",
+                        model=settings.LLM_MODEL,
+                        reported=1 if stream_usage is not None else 0,
+                        ctx=usage_ctx,
+                    )
                 _close_quietly(stream)
 
         # 新线程不会自动继承 contextvars：在启动前取一次请求上下文
@@ -594,7 +614,7 @@ class QAService:
                     # 与同步路径一致的口径：明确报错、绝不伪造答案；
                     # partial 让前端能把已经生成的半截正文保留下来
                     yield {"event": "error",
-                           "data": {"message": "抱歉，问答服务暂时不可用，请稍后重试。",
+                           "data": {"message": payload,
                                     "partial": "".join(parts).strip()}}
                     return
         finally:

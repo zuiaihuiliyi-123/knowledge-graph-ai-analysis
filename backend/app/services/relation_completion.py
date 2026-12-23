@@ -14,6 +14,7 @@ import re
 
 from openai import OpenAI
 
+from ..core.ai_gateway import AIGateway
 from ..core.config import settings
 from ..core.database import db
 
@@ -66,7 +67,14 @@ class RelationCompleter:
         self.client = OpenAI(
             api_key=settings.LLM_API_KEY,
             base_url=settings.LLM_API_BASE,
+            max_retries=0,
         )
+
+    @property
+    def ai(self):
+        return AIGateway(
+            self.client, provider="llm", model=settings.LLM_MODEL,
+            operation="relation_completion")
 
     # ---------- 主流程 ----------
     async def complete(self, course_id, document_id) -> dict:
@@ -151,7 +159,7 @@ class RelationCompleter:
 
     # ---------- LLM 调用与解析 ----------
     def _call_llm(self, prompt: str) -> str:
-        response = self.client.chat.completions.create(
+        response = self.ai.chat(
             model=settings.LLM_MODEL,
             messages=[
                 {"role": "system", "content": "你是一名严谨的知识图谱构建助手，只输出 JSON。"},

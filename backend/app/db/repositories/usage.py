@@ -1,7 +1,7 @@
 """AI 用量账本：LLM / Embedding 的真实 token 记录与统计。
 
-只记录、不做硬配额。写入失败由调用方吞掉（见 core/usage.py），
-账本本身不能成为业务请求的新故障点。
+写入失败由调用方吞掉（见 core/usage.py）；启用硬限额后，
+查询失败会按 fail-closed 拒绝新调用，避免账单失控。
 """
 
 from ..connection import _now
@@ -36,6 +36,25 @@ class UsageMixin:
              int(total_tokens or 0), int(request_count or 1),
              int(reported or 0), source, _now()),
         )
+
+    def usage_since(self, scope: str, scope_id, since: str) -> dict:
+        columns = {
+            "global": None,
+            "user": "user_id",
+            "course": "course_id",
+            "tenant": "tenant_id",
+        }
+        if scope not in columns:
+            raise ValueError("未知 AI 用量维度")
+        where = "created_at >= ?"
+        params = [since]
+        if columns[scope]:
+            where += f" AND {columns[scope]} = ?"
+            params.append(scope_id)
+        return self._query_one(
+            "SELECT COALESCE(SUM(total_tokens), 0) AS tokens, "
+            "COALESCE(SUM(request_count), 0) AS requests "
+            f"FROM t_ai_usage WHERE {where}", tuple(params)) or {"tokens": 0, "requests": 0}
 
     @staticmethod
     def _days_modifier(days) -> str:

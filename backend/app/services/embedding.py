@@ -7,10 +7,10 @@ embedding 持久化到 SQLite 的 t_kp_embedding 表；相似度用纯 Python �
 """
 from openai import OpenAI
 
+from ..core.ai_gateway import AIGateway
 from ..core.config import settings
 from ..core.database import db
 from ..core.sql_database import sql_db
-from ..core.usage import current_usage, record_usage
 from .vector_index import vector_index
 
 # 单次 embedding 调用的最大条数（避免超出服务端单请求限制）
@@ -26,7 +26,14 @@ class EmbeddingClient:
             self.client = OpenAI(
                 api_key=settings.EMBEDDING_API_KEY,
                 base_url=settings.EMBEDDING_API_BASE,
+                max_retries=0,
             )
+
+    @property
+    def ai(self):
+        return AIGateway(
+            self.client, provider="embedding", model=settings.EMBEDDING_MODEL,
+            operation="embedding")
 
     @property
     def available(self) -> bool:
@@ -42,13 +49,7 @@ class EmbeddingClient:
         vectors = []
         for i in range(0, len(texts), _EMBED_BATCH_SIZE):
             chunk = texts[i:i + _EMBED_BATCH_SIZE]
-            resp = self.client.embeddings.create(model=settings.EMBEDDING_MODEL, input=chunk)
-            ctx = current_usage()
-            record_usage(
-                "embedding", resp,
-                operation=(ctx.operation if ctx else "embedding"),
-                model=settings.EMBEDDING_MODEL,
-            )
+            resp = self.ai.embed(chunk)
             ordered = sorted(resp.data, key=lambda d: d.index)
             vectors.extend([d.embedding for d in ordered])
         return vectors

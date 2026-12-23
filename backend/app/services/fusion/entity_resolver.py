@@ -18,7 +18,8 @@
 import json
 import logging
 
-from ...core.usage import record_usage
+from ...core.ai_gateway import AIGateway, AIRequestError
+from ...core.usage import UsageLimitExceeded
 from . import fusion_config
 
 _logger = logging.getLogger(__name__)
@@ -211,9 +212,12 @@ class LlmDisambiguator(Disambiguator):
         elif settings.LLM_API_KEY:
             from openai import OpenAI
             self.client = OpenAI(api_key=settings.LLM_API_KEY,
-                                 base_url=settings.LLM_API_BASE)
+                                 base_url=settings.LLM_API_BASE, max_retries=0)
         else:
             self.client = None
+        self.ai = (AIGateway(
+            self.client, provider="llm", model=self._model,
+            operation="fusion_disambiguation") if self.client is not None else None)
 
     @property
     def available(self) -> bool:
@@ -254,7 +258,7 @@ class LlmDisambiguator(Disambiguator):
             try:
                 from ...core.metrics import track_llm_call  # 复用既有 LLM 埋点
                 with track_llm_call("fusion_disambiguation"):
-                    resp = self.client.chat.completions.create(
+                    resp = self.ai.chat(
                         model=self._model,
                         messages=[
                             {"role": "system",
@@ -265,13 +269,19 @@ class LlmDisambiguator(Disambiguator):
                         max_tokens=300,
                         timeout=self._timeout,
                     )
-                    record_usage("llm", resp, operation="fusion_disambiguation",
-                                 model=self._model)
                 content = (resp.choices[0].message.content or "").strip()
                 return validate_verdict(parse_strict_json(content))
-            except Exception as e:  # noqa: BLE001 - 一切异常都必须降级为 UNCERTAIN
+            except UsageLimitExceeded as e:
+                return {"decision": "UNCERTAIN", "confidence": None,
+                        "reason": str(e), "error": "quota_exceeded"}
+            except AIRequestError as e:
+                _logger.warning("融合消歧传输失败，不再进入语义重试: %s", e.detail)
+                return {"decision": "UNCERTAIN", "confidence": None,
+                        "reason": "LLM 服务暂时不可用，保守判为不确定",
+                        "error": e.kind}
+            except Exception as e:  # noqa: BLE001 - 输出异常降级为 UNCERTAIN
                 last_error = f"{type(e).__name__}: {e}"
-                _logger.warning("融合消歧调用失败（第 %d/%d 次）: %s",
+                _logger.warning("融合消歧输出校验失败（第 %d/%d 次）: %s",
                                 attempt + 1, self._retries + 1, last_error)
 
         return {"decision": "UNCERTAIN", "confidence": None,
