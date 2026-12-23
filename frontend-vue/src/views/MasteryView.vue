@@ -23,7 +23,8 @@
         <section class="card">
           <div class="head">
             <h2>个人学习路径</h2>
-            <p>{{ profile.has_edges ? '结合先修关系排序，跳过已掌握的基础。' : '暂无可用先修关系，按薄弱、未评估、巩固排序。' }}</p>
+            <p>{{ profile.has_edges ? '先满足先修关系，再结合薄弱程度、复习间隔和后续依赖排序。' : '暂无可用先修关系，按薄弱程度和复习间隔排序。' }}</p>
+            <p>已掌握的知识点距上次作答满 14 天后，会重新安排复习。</p>
             <el-select v-model="goal" :empty-values="[null,undefined]" placeholder="自动推荐 · 先补弱" filterable aria-label="设置学习目标" @change="load">
               <el-option label="自动推荐 · 先补弱" value="" />
               <el-option v-for="p in points" :key="p.kp_id" :value="p.kp_id" :label="p.name" />

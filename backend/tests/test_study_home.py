@@ -257,7 +257,12 @@ def test_full_coursework(client, lesson, teacher, monkeypatch):
         assert client.get(path + suffix, headers=s["headers"]).status_code == 403
     from app.services import coursework
 
-    monkeypatch.setattr(coursework, "suggest", lambda *args: {"score": 78, "comment": "可改进"})
+    def check_suggestion(question, answer, user):
+        assert question["course_id"] == cid
+        assert answer == "排队"
+        return {"score": 78, "comment": "可改进"}
+
+    monkeypatch.setattr(coursework, "suggest", check_suggestion)
     assert client.post(f"{path}/suggest/{q2}/{rid}", headers=h).json()["data"]["score"] == 78
     assert home(client, s)["feedback"][0]["score"] is None
     for score, reason in [(80, None), (90, "补充分值")]:

@@ -5,6 +5,8 @@ import time
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from ..core.ai_gateway import AIRequestError
+from ..core.usage import UsageLimitExceeded
 from ..core.dependencies import get_current_user, require_teacher
 from ..core.permissions import Permissions
 from ..core.response import error, success
@@ -200,7 +202,9 @@ def ai_suggestion(course_id: int, task_id: int, qid: int, rid: int, user: dict =
     if not record:
         return error(4009, "该题暂无待批记录")
     try:
-        return success(coursework.suggest(data["question"], record["user_answer"], user))
+        return success(coursework.suggest({**data["question"], "course_id": course_id}, record["user_answer"], user))
+    except (AIRequestError, UsageLimitExceeded):
+        raise
     except Exception:
         return error(5001, "AI 建议暂不可用，请检查模型配置或继续人工批改")
 

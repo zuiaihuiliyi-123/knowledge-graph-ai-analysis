@@ -22,8 +22,13 @@ from fastapi import APIRouter, Depends, Query
 
 from ..core.dependencies import require_teacher
 from ..core.response import success, error
-from ..services.question_service import QuestionService
+from ..core.config import settings
+from ..core.ai_gateway import AIRequestError
+from ..core.usage import UsageLimitExceeded
+from ..services import question_draft
+from ..services.question_service import QuestionService, _course_for_teacher
 from ..schemas.questions import (
+    QuestionDraft,
     QuestionCreate,
     QuestionUpdate,
     QuestionActive,
@@ -46,6 +51,24 @@ def _coerce_int(value):
 def _wrap(result: dict):
     """统一包装 service 结果（{ok, code, message, data} → {code,message,data,timestamp}）"""
     return success(result["data"]) if result["ok"] else error(result["code"], result["message"])
+
+
+@router.post("/draft")
+def draft_question(body: QuestionDraft, current_user: dict = Depends(require_teacher)):
+    """只生成草稿，教师确认保存时仍走原建题校验。"""
+    _, denied = _course_for_teacher(body.course_id, current_user["user_id"])
+    if denied:
+        return _wrap(denied)
+    if not settings.LLM_API_KEY:
+        return error(5001, "尚未配置出题模型")
+    try:
+        return success(question_draft.generate(body, current_user))
+    except (AIRequestError, UsageLimitExceeded):
+        raise
+    except (ValueError, TypeError, KeyError, IndexError):
+        return error(4009, "知识点资料不足或草稿未通过校验，请检查描述或重新生成")
+    except Exception:
+        return error(5001, "图谱或出题服务暂不可用，请稍后重试")
 
 
 @router.post("")

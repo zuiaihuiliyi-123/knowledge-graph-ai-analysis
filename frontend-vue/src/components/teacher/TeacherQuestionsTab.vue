@@ -259,6 +259,7 @@
     <!-- 新增 / 编辑题目（含单题自动标注候选） -->
     <QuestionFormDialog
       v-model="formVisible"
+      :course-id="courseId"
       :question="editingQuestion"
       :preset="formPreset"
       :documents="documents"

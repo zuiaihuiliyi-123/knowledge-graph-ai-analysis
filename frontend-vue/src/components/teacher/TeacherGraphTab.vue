@@ -70,6 +70,7 @@
             <span v-if="previewStats" class="stats-text">
               节点 {{ previewStats.nodeCount }} · 关系 {{ previewStats.edgeCount }}
             </span>
+            <el-button :disabled="documents.length < 2" @click="fusionOpen = true">跨文档融合</el-button>
             <el-button type="warning" plain :icon="EditPen" @click="enterGraphEdit">编辑图谱</el-button>
           </div>
         </el-card>
@@ -220,6 +221,8 @@
     </template>
 
     <!-- 预览 Tab 的节点详情抽屉（只读） -->
+    <FusionPreview v-if="fusionOpen" :course-id="String(courseId)" :document-id="String(documentId)"
+      :documents="documents" :document-name="documentName" @close="fusionOpen = false" />
     <NodeDetailDrawer
       v-model="drawerVisible"
       :node="drawerNode"
@@ -315,6 +318,7 @@ import { ref, toRef, watch } from 'vue'
 import {
   View, EditPen, Refresh, FullScreen, Plus, Connection, Search, Switch, Reading, Notebook,
 } from '@element-plus/icons-vue'
+import FusionPreview from './FusionPreview.vue'
 import GraphCanvas from '../GraphCanvas.vue'
 import NodeDetailDrawer from '../NodeDetailDrawer.vue'
 import CourseDocumentSelector from '../CourseDocumentSelector.vue'
@@ -344,6 +348,7 @@ const emit = defineEmits([
   'go-courses',
 ])
 
+const fusionOpen = ref(false)
 const previewGraphRef = ref(null)
 const editGraphRef = ref(null)
 const previewSearch = ref('')
@@ -464,6 +469,7 @@ function applyDocSwitch({ courseId: cid, documentId: did }) {
 
 // 切换作用域时收起详情抽屉，避免停在上一个文档的节点上
 watch(() => [props.courseId, props.documentId], () => {
+  fusionOpen.value = false
   drawerVisible.value = false
   drawerNode.value = null
 })

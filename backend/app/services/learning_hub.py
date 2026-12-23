@@ -1,11 +1,12 @@
 """由当前课程权限和实时任务状态生成消息，已读凭据按用户和事件版本保存。"""
 
 import logging
+import heapq
 from collections import defaultdict
 
 from ..core.database import db as graph
 from ..core.sql_database import sql_db as db
-from .question_recommender import kp_mastery, WEAK_THRESHOLD
+from .question_recommender import kp_mastery, WEAK_THRESHOLD, HALF_LIFE_DAYS
 from .study_service import study_home
 from .teaching_service import teaching_home
 
@@ -186,26 +187,64 @@ def profile(uid, cid, goal, edges):
     ordered = sorted(
         points.values(), key=lambda p: (["薄弱", "未评估", "巩固", "已掌握"].index(p["level"]), p["mastery"] or 0)
     )
-    # 迭代后序遍历，避免长链递归溢出和环路重复推荐。
-    path, visited = [], set()
-    targets = [goal] if goal in points else [p["kp_id"] for p in ordered if p["level"] != "已掌握"]
-    for target in targets:
-        stack = [(target, False)]
+    return {"points": ordered, "path": plan_path(points, parents, goal), "has_edges": bool(parents)}
+
+
+def plan_path(points, parents, goal=None):
+    """只在先修已满足的集合中动态选课。先切断回边，避免环阻塞其他分支。"""
+    def due(p):
+        return (p.get("days_since") or 0) >= HALF_LIFE_DAYS
+
+    def needed(k):
+        return k == goal or points[k]["level"] != "已掌握" or due(points[k])
+
+    # 指定目标时只取其依赖闭包。已经掌握的中间节点仍可能有薄弱的基础。
+    roots = [goal] if goal in points else sorted(points)
+    children = defaultdict(set)
+    pending, active = {}, set()
+    for root in roots:
+        stack = [(root, False)]
         while stack:
-            kid, ready = stack.pop()
-            if ready:
-                path.append(
-                    {
-                        "kp_id": kid,
-                        "reason": "先修基础"
-                        if kid != target
-                        else "目标知识点"
-                        if goal == kid
-                        else {"薄弱": "优先补弱", "未评估": "首次学习", "巩固": "复习巩固"}[points[kid]["level"]],
-                    }
-                )
-            elif kid not in visited and (points[kid]["level"] != "已掌握" or kid == goal):
-                visited.add(kid)
-                stack.append((kid, True))
-                stack.extend((parent, False) for parent in sorted(parents.get(kid, ()), reverse=True))
-    return {"points": ordered, "path": path, "has_edges": bool(parents)}
+            k, leaving = stack.pop()
+            if leaving:
+                active.remove(k)
+                continue
+            if k in pending:
+                continue
+            active.add(k)
+            deps = set(parents.get(k, ())) - active
+            pending[k] = len(deps)
+            for parent in deps:
+                children[parent].add(k)
+            stack.append((k, True))
+            stack.extend((parent, False) for parent in sorted(deps, reverse=True))
+
+    def priority(k):
+        p = points[k]
+        # 未评估按中性起点处理，久未练习和能解锁多个后续节点的基础适当前移。
+        gap = 100 - WEAK_THRESHOLD - 1 if p["mastery"] is None else 100 - p["mastery"]
+        review = min(20, max(0, p.get("days_since") or 0) * 10 / HALF_LIFE_DAYS)
+        unlock = min(12, 4 * len(children[k]))
+        return (0 if not needed(k) else 1, -(gap + review + unlock), p["name"], k)
+
+    queue = [priority(k) for k, count in pending.items() if not count]
+    heapq.heapify(queue)
+    path = []
+    while queue:
+        k = heapq.heappop(queue)[-1]
+        p = points[k]
+        if needed(k):
+            if k == goal:
+                reason = "目标知识点"
+            else:
+                reason = {"薄弱": "优先补弱", "未评估": "首次学习", "巩固": "复习巩固", "已掌握": "到期复习"}[p["level"]]
+                if children[k]:
+                    reason = "先修基础 · " + reason
+                if due(p):
+                    reason += f" · {int(p['days_since'])} 天未练"
+            path.append({"kp_id": k, "reason": reason})
+        for child in children[k]:
+            pending[child] -= 1
+            if not pending[child]:
+                heapq.heappush(queue, priority(child))
+    return path

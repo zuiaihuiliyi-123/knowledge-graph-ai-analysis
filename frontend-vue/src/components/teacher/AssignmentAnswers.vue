@@ -27,6 +27,11 @@
           <p v-if="advice" class="reference">建议 {{ advice.score }} 分 · {{ advice.comment }}
             <el-button size="small" @click="score=advice.score; comment=advice.comment">填入建议</el-button>
           </p>
+          <ul v-if="advice?.items?.length">
+            <li v-for="(item, i) in advice.items" :key="i">
+              {{ item.label }}（权重 {{ item.weight }}，得分率 {{ Math.round(item.credit * 100) }}%）{{ item.reason }}
+            </li>
+          </ul>
           <el-input v-if="revising" v-model="reason" placeholder="请填写改分理由" maxlength="300" />
           <br />
           <label>本题得分
@@ -79,7 +84,10 @@ async function suggest() {
   const id = recordId.value
   if (!await ElMessageBox.confirm('将题面、参考答案和作答正文发送至已配置的模型服务。请确认材料允许外发且不含个人信息。建议需人工核对，不会自动评分。','获取 AI 建议').then(()=>true).catch(()=>false)) return
   saving.value = true
-  try { advice.value = await api.suggestGrade(props.task, props.qid, id) }
+  try {
+    const result = await api.suggestGrade(props.task, props.qid, id)
+    if (recordId.value === id) advice.value = result
+  }
   catch (e) { ElMessage.error(e.message) }
   finally { saving.value = false }
 }

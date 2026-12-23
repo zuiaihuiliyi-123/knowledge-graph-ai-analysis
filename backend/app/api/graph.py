@@ -9,6 +9,7 @@ from ..core.response import success, error
 from ..core.dependencies import get_current_user, require_teacher
 from ..core.permissions import Permissions
 from ..core.sql_database import sql_db
+from ..services.fusion.cross_document import preview
 from ..services.kg_manager import KnowledgeGraphManager
 from ..schemas.graph import (
     NodeCreate,
@@ -110,6 +111,25 @@ def get_graph(
         logger.exception("图谱查询失败 course_id=%s document_id=%s", course_id_int, did)
         return error(3000, "图谱查询失败，请稍后重试")
     return success(graph)
+
+
+@router.get("/{course_id}/fusion-preview")
+def fusion_preview(course_id: str, document_id: int, other_id: int, user: dict = Depends(require_teacher)):
+    cid, denied = _guard(course_id, user, manage=True)
+    if denied is not None:
+        return denied
+    if document_id == other_id:
+        return error(1001, "请选择两份不同的文档")
+    for did in (document_id, other_id):
+        _, denied = _guard_document(cid, did)
+        if denied is not None:
+            return denied
+    try:
+        left, right = (KnowledgeGraphManager.get_graph_v1(cid, did, limit=500) for did in (document_id, other_id))
+        return success(preview(left, right, document_id, other_id))
+    except Exception:
+        logger.exception("跨文档融合预览失败 course_id=%s", cid)
+        return error(3000, "融合预览失败，请检查图谱和知识点标识")
 
 
 # ---------------- 手动编辑：节点 ----------------

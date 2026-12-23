@@ -7,7 +7,7 @@
     :before-close="handleBeforeClose"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <el-form label-width="96px">
+    <el-form label-width="96px" :disabled="generating">
       <el-form-item label="题型">
         <el-radio-group v-model="form.q_type" :disabled="!!question">
           <el-radio v-for="t in QUESTION_TYPES" :key="t.value" :value="t.value">{{ t.label }}</el-radio>
@@ -102,12 +102,19 @@
             @click="loadKpCandidates"
           >自动标注</el-button>
         </div>
-        <div v-if="!question" class="class-note">（新增题目请先保存，再使用「自动标注」）</div>
+        <div v-if="!question" class="class-note">选择知识点和难度后可生成草稿，保存后可使用自动标注。</div>
+      </el-form-item>
+      <el-form-item v-if="!question" label="AI 辅助">
+        <el-button :disabled="!form.kp_id || saving" :loading="generating" @click="generateDraft">
+          生成题目草稿
+        </el-button>
+        <el-alert v-if="quote" :closable="false" type="info" title="请核对答案和解析后保存"
+          :description="'知识点原文 · ' + quote" />
       </el-form-item>
     </el-form>
     <template #footer>
       <el-button @click="handleCancel">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
+      <el-button type="primary" :loading="saving" :disabled="generating" @click="submit">保存</el-button>
     </template>
   </el-dialog>
 
@@ -173,6 +180,7 @@ import { QUESTION_TYPES } from '../../utils/question'
 import { useLatestRequest } from '../../composables/useLatestRequest'
 
 const props = defineProps({
+  courseId: { type: [String, Number], required: true },
   modelValue: { type: Boolean, default: false },
   question: { type: Object, default: null },
   preset: { type: Object, default: null },
@@ -205,8 +213,7 @@ function emptyBlanks() {
 }
 
 /** 打开弹窗时回填题型/选项/答案/文档/知识点（新增时支持预设知识点） */
-function initForm() {
-  const row = props.question
+function initForm(row = props.question) {
   const preset = props.preset || {}
   form.q_type = row ? row.q_type : 'SINGLE'
   form.stem = row ? row.stem : ''
@@ -256,7 +263,7 @@ function initForm() {
   }
   kpCandVisible.value = false
   // 记录打开时的快照，用于「有未保存内容就拦一层」的关闭确认
-  baseline = JSON.stringify(form)
+  if (row === props.question) baseline = JSON.stringify(form)
 }
 
 // ===== 未保存修改保护：关闭弹窗（点 X / Esc / 取消）前确认 =====
@@ -280,6 +287,37 @@ function handleBeforeClose(done) {
 
 function handleCancel() {
   handleBeforeClose(() => emit('update:modelValue', false))
+}
+
+const generating = ref(false)
+const quote = ref('')
+let draftVersion = 0
+watch(() => [props.courseId, props.modelValue, form.kp_id, form.q_type], () => {
+  draftVersion++
+  generating.value = false
+  quote.value = ''
+}, { flush: 'sync' })
+
+async function generateDraft() {
+  const version = ++draftVersion
+  const confirmed = await ElMessageBox.confirm(
+    '将知识点名称、描述和难度发送给已配置的模型。生成成功后会替换当前题干、答案和解析，保存前仍可修改。',
+    '生成题目草稿',
+  ).then(() => true).catch(() => false)
+  if (!confirmed || version !== draftVersion) return
+  generating.value = true
+  try {
+    const draft = await api.draftQuestion({
+      course_id: props.courseId, kp_id: form.kp_id, q_type: form.q_type, difficulty: form.difficulty,
+    })
+    if (version !== draftVersion) return
+    initForm({ ...draft, document_id: form.document_id })
+    quote.value = draft.quote
+  } catch (e) {
+    if (version === draftVersion) ElMessage.error(e.message)
+  } finally {
+    if (version === draftVersion) generating.value = false
+  }
 }
 
 watch(() => props.modelValue, (visible) => {

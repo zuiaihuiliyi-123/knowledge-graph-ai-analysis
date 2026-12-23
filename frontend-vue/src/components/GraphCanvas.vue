@@ -147,6 +147,7 @@ import {
 } from '../utils/graphStyle'
 
 const props = defineProps({
+  previewData: { type: Object, default: null },
   courseId: { type: String, default: '' },
   /** 文档 ID（Phase 8：图谱按 course_id + document_id 隔离，必填） */
   documentId: { type: String, default: '' },
@@ -394,7 +395,7 @@ async function loadGraph() {
   loadError.value = ''
   truncated.value = false
   try {
-    const data = await api.getGraphV1(props.courseId, props.documentId, { limit: NODE_LIMIT })
+    const data = props.previewData || await api.getGraphV1(props.courseId, props.documentId, { limit: NODE_LIMIT })
     if (token !== loadToken) return   // 已有更新的加载请求，本次结果作废（不要覆盖画布）
     rawNodes = data.nodes || []
     rawEdges = data.edges || []
@@ -1134,7 +1135,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => [props.courseId, props.documentId],
+  () => [props.courseId, props.documentId, props.previewData],
   () => loadGraph()
 )
 
