@@ -78,7 +78,7 @@
             </div>
             <div class="stat-divider"></div>
             <div class="stat">
-              <div class="stat-num">{{ appStore.learningDemo ? '—' : (appStore.learningDemo ? '—' : (c.node_count ?? 0)) }}</div>
+              <div class="stat-num">{{ appStore.learningDemo ? '—' : (c.node_count ?? 0) }}</div>
               <div class="stat-label">知识点</div>
             </div>
             <div class="stat-divider"></div>
