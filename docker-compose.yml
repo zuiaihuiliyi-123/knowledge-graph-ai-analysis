@@ -1,0 +1,91 @@
+# 一键启动（默认 SQLite + Neo4j；无需 MySQL）：
+#   cp backend/.env.example backend/.env   # 填 LLM / EMBEDDING / NEO4J_PASSWORD / SECRET_KEY(>=32)
+#   docker compose up -d --build
+#   浏览器打开 http://localhost:8000
+#
+# 说明：
+# - web 是「后端 + 前端 dist」单镜像（见 backend/Dockerfile），只需暴露 8000 一个端口；
+# - 数据卷：kgqa-data（SQLite + uploads）、kgqa-backup（备份）、kgqa-logs（运行日志）；
+# - NEO4J_AUTH 默认 neo4j/changeme 仅用于本地试跑，部署前必须改 NEO4J_PASSWORD；
+# - 需要 MySQL 时：docker compose --profile mysql up -d --build，并在 .env 设
+#   DB_BACKEND=mysql 与 MYSQL_*，同时把 MYSQL_HOST 指向 mysql 服务名（改完重启 web 一次）。
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: kgqa-web:latest
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-dev}
+      DB_BACKEND: ${DB_BACKEND:-sqlite}
+      SECRET_KEY: ${SECRET_KEY:-}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-changeme}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+      DOCS_ENABLED: ${DOCS_ENABLED:-1}
+      LOG_JSON: ${LOG_JSON:-0}
+      BACKUP_SCHEDULE_ENABLED: ${BACKUP_SCHEDULE_ENABLED:-1}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+    volumes:
+      - kgqa-data:/app/data
+      - kgqa-backup:/app/backup
+      - kgqa-logs:/app/logs
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  neo4j:
+    image: neo4j:5-community
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-changeme}
+    ports:
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+    volumes:
+      - kgqa-neo4j:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -a bolt://localhost:7687 -u neo4j -p \"$${NEO4J_AUTH#*/}\" 'RETURN 1' >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  mysql:
+    image: mysql:8.0
+    profiles: ["mysql"]
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-kgqa}
+      MYSQL_USER: ${MYSQL_USER:-kgqa}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-kgqa}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - kgqa-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  kgqa-data:
+  kgqa-backup:
+  kgqa-logs:
+  kgqa-neo4j:
+  kgqa-mysql:

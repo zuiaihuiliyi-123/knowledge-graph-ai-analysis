@@ -1,0 +1,25 @@
+# 构建上下文裁剪（构建上下文是仓库根目录）
+.git
+.github
+.vscode
+**/__pycache__
+**/*.pyc
+*.log
+# 前端依赖与构建产物在镜像内重新生成
+frontend-vue/node_modules
+frontend-vue/dist
+frontend-vue/test-results
+frontend-vue/playwright-report
+# 本机数据、备份与密钥一律不进镜像
+backend/.env
+backend/data
+backend/backup
+backend/logs
+backend/.ruff_cache
+backend/kg_data
+kg-data
+docs
+materials
+advice
+tools
+知识图谱_文档初稿

@@ -203,6 +203,26 @@ export const api = {
       ...options,
     }),
 
+  // ---- 教师学情分析（只读实时计算：不调大模型、不落库） ----
+  /** 班级知识点掌握度：按知识点聚合全班自评 + 练习证据（无证据的知识点 mastery 为 null） */
+  getClassKpMastery: (courseId, options = {}) =>
+    request.get('/api/v1/teacher/analytics/kp-mastery', {
+      params: { course_id: courseId },
+      ...options,
+    }),
+  /** 学习困难学生识别与预警：五条可解释信号 + high/medium/normal 三档 */
+  getAtRiskStudents: (courseId, options = {}) =>
+    request.get('/api/v1/teacher/analytics/at-risk', {
+      params: { course_id: courseId },
+      ...options,
+    }),
+  /** 教学分析报告导出（format: csv / docx / html；返回 Blob 供下载） */
+  exportTeachingReport: (courseId, format = 'csv') =>
+    request.get('/api/v1/teacher/analytics/report', {
+      params: { course_id: courseId, format },
+      responseType: 'blob',
+    }),
+
   // ---- 智能问答（Phase 8C：course_id + document_id） ----
   // options.signal：可选 AbortController.signal，用于「停止生成」或切换上下文时中断等待
   // （流式入口见 api/qaStream.js；这是非流式/降级通道）
@@ -248,6 +268,18 @@ export const api = {
   getProgress: (courseId, documentId, options = {}) =>
     request.get('/api/v1/learning/progress', {
       params: { course_id: courseId || undefined, document_id: documentId || undefined },
+      ...options,
+    }),
+  /** 个人学习趋势：近 N 周（默认 8）新增掌握 / 作答 / 正确率 / 活跃天数（只统计本人） */
+  getLearningTrends: (courseId, weeks = 8, options = {}) =>
+    request.get('/api/v1/learning/trends', {
+      params: { course_id: courseId || undefined, weeks },
+      ...options,
+    }),
+  /** 个人学习周报：week 缺省为最近一周（YYYY-Www） */
+  getWeeklyReport: (courseId, week = '', options = {}) =>
+    request.get('/api/v1/learning/weekly-report', {
+      params: { course_id: courseId || undefined, week: week || undefined },
       ...options,
     }),
 
@@ -457,6 +489,15 @@ export const api = {
 
   /** 系统监控：组件真实状态 + 运行指标 + 库表行数 */
   adminSystem: () => request.get('/api/v1/admin/system'),
+  /** 运维诊断：日志配置/文件、最近异常、慢请求、运行指标（内存记录） */
+  adminDiagnostics: () => request.get('/api/v1/admin/system/diagnostics'),
+  /** 读取日志文件末尾若干行（仅 LOG_DIR 内文件） */
+  adminLogTail: (name = '', lines = 100) =>
+    request.get('/api/v1/admin/system/logs', { params: { name: name || undefined, lines } }),
+  /** 数据库备份：列表/配置（只读） */
+  adminBackups: () => request.get('/api/v1/admin/backups'),
+  /** 数据库备份：立即备份一次（SQLite 官方 backup API / MySQL mysqldump） */
+  adminCreateBackup: () => request.post('/api/v1/admin/backups'),
   /** AI token 用量（只记录，不限额；可按 operation/user/course 分组） */
   adminUsage: (params = {}) => request.get('/api/v1/admin/usage', { params }),
   /** 审计日志查询 */

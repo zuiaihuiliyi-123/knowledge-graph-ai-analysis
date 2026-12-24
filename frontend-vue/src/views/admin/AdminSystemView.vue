@@ -229,6 +229,79 @@
         </div>
       </div>
     </el-card>
+
+    <!-- 数据库备份 -->
+    <el-card class="page-card" shadow="never">
+      <template #header>
+        <div class="card-header">
+          <span class="ch-title">数据库备份</span>
+          <span class="ch-sub">{{ backupNote }}</span>
+          <el-button size="small" type="primary" :loading="backingUp" @click="createBackup">
+            立即备份
+          </el-button>
+        </div>
+      </template>
+      <el-table :data="backupList" size="small" max-height="320">
+        <el-table-column prop="created_at" label="时间" width="170" />
+        <el-table-column prop="kind" label="类型" width="100" />
+        <el-table-column label="大小" width="110">
+          <template #default="{ row }">{{ row.bytes }} bytes</template>
+        </el-table-column>
+        <el-table-column label="行数" width="100">
+          <template #default="{ row }">{{ row.total_rows == null ? '—' : row.total_rows }}</template>
+        </el-table-column>
+        <el-table-column prop="file" label="文件" min-width="240" show-overflow-tooltip />
+        <template #empty>
+          <div class="empty-line">还没有备份（点击「立即备份」，或由启动自动备份 / 定时任务生成）</div>
+        </template>
+      </el-table>
+    </el-card>
+
+    <!-- 运维诊断：最近异常 / 慢请求 / 日志 -->
+    <el-card class="page-card" shadow="never">
+      <template #header>
+        <div class="card-header">
+          <span class="ch-title">运维诊断</span>
+          <span class="ch-sub">{{ diagNote }}</span>
+        </div>
+      </template>
+      <div class="two-col">
+        <div>
+          <div class="sb-title">最近异常（5xx / 未捕获异常，当前进程内最近 30 条）</div>
+          <el-table :data="recentErrors" size="small" max-height="220">
+            <el-table-column prop="ts" label="时间" width="160" />
+            <el-table-column prop="method" label="方法" width="70" />
+            <el-table-column prop="path" label="接口" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="status_code" label="状态" width="70" />
+            <el-table-column prop="duration_ms" label="耗时(ms)" width="90" />
+            <template #empty><div class="empty-line">暂无异常记录</div></template>
+          </el-table>
+          <div class="sb-title" style="margin-top: 12px">慢请求（超过阈值，最近 20 条）</div>
+          <el-table :data="slowRequests" size="small" max-height="180">
+            <el-table-column prop="ts" label="时间" width="160" />
+            <el-table-column prop="method" label="方法" width="70" />
+            <el-table-column prop="path" label="接口" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="duration_ms" label="耗时(ms)" width="90" />
+            <template #empty><div class="empty-line">暂无慢请求</div></template>
+          </el-table>
+        </div>
+        <div>
+          <div class="sb-title">日志文件</div>
+          <div v-if="logFiles.length" class="sb-list">
+            <el-button
+              v-for="f in logFiles"
+              :key="f.name"
+              size="small"
+              :type="f.name === logName ? 'primary' : 'default'"
+              plain
+              @click="viewLog(f.name)"
+            >{{ f.name }}（{{ f.bytes }} bytes）</el-button>
+          </div>
+          <div v-else class="empty-line">暂无日志文件（LOG_TO_FILE=0 时只输出控制台）</div>
+          <pre v-if="logTail && logTail.ok" class="log-tail">{{ (logTail.lines || []).join('\n') }}</pre>
+        </div>
+      </div>
+    </el-card>
   </div>
 </template>
 
@@ -252,6 +325,26 @@ const counts = ref({})
 const tableRows = ref([])
 const usageTotals = ref({})
 const usageGroups = ref([])
+const backups = ref(null)
+const backingUp = ref(false)
+const diagnosticsState = ref(null)
+const logName = ref('')
+const logTail = ref(null)
+const backupList = computed(() => backups.value?.backups || [])
+const recentErrors = computed(() => diagnosticsState.value?.recent_errors || [])
+const slowRequests = computed(() => diagnosticsState.value?.slow_requests || [])
+const logFiles = computed(() => diagnosticsState.value?.log?.files || [])
+const backupNote = computed(() => {
+  const b = backups.value
+  if (!b) return '加载中…'
+  const schedule = b.schedule_enabled ? `定时每 ${b.interval_hours} 小时` : '定时关闭'
+  return `后端 ${b.dialect} ｜ 目录 ${b.backup_dir} ｜ 启动前自动备份${b.auto_backup_on_start ? '开' : '关'} ｜ ${schedule} ｜ 保留 ${b.keep} 份`
+})
+const diagNote = computed(() => {
+  const d = diagnosticsState.value
+  if (!d) return '加载中…'
+  return `慢请求阈值 ${d.slow_request_ms} ms ｜ 慢 SQL 阈值 ${d.slow_query_ms} ms ｜ 日志${d.log?.to_file ? '：' + d.log?.dir : '仅控制台'}`
+})
 
 const req = computed(() => ({
   total: metrics.value.requests?.total ?? 0,
@@ -323,6 +416,47 @@ async function load() {
   } finally {
     loading.value = false
   }
+  await loadOps()
+}
+
+/** 备份与诊断是旁路信息：任一失败不影响主监控页渲染 */
+async function loadOps() {
+  try {
+    backups.value = await api.adminBackups()
+  } catch {
+    backups.value = null
+  }
+  try {
+    diagnosticsState.value = await api.adminDiagnostics()
+    const files = diagnosticsState.value?.log?.files || []
+    if (!logName.value && files.length) logName.value = files[0].name
+    if (logName.value) await viewLog(logName.value)
+  } catch {
+    diagnosticsState.value = null
+  }
+}
+
+async function createBackup() {
+  if (backingUp.value) return
+  backingUp.value = true
+  try {
+    const data = await api.adminCreateBackup()
+    ElMessage.success(`已生成备份：${data.file}`)
+    backups.value = await api.adminBackups()
+  } catch (e) {
+    ElMessage.error(e?.message || '备份失败')
+  } finally {
+    backingUp.value = false
+  }
+}
+
+async function viewLog(name) {
+  logName.value = name
+  try {
+    logTail.value = await api.adminLogTail(name, 100)
+  } catch (e) {
+    logTail.value = { ok: false, message: e?.message || '读取失败', lines: [] }
+  }
 }
 
 onMounted(load)
@@ -335,6 +469,19 @@ onMounted(load)
 .num { font-family: var(--font-family-number); font-weight: 600; color: var(--text-primary); }
 .num.bad { color: #f5475d; }
 .empty-line { padding: 16px 0; text-align: center; color: var(--color-text-muted); font-size: 13px; }
+.log-tail {
+  margin-top: 10px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 8px);
+  background: #1f2430;
+  color: #d6dbe6;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 
 /* ---- 组件状态 ---- */
 .comp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }

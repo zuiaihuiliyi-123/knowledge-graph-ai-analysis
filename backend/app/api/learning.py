@@ -7,7 +7,9 @@ progress：查询学生在某课程下的学习进度（已掌握知识点 + 总
 from fastapi import APIRouter, Depends
 
 from ..core.dependencies import get_current_user
+from ..core.permissions import Permissions
 from ..core.response import success, error
+from ..services.analytics.student_trend import build_student_trend, weekly_report
 from ..services.learning_service import LearningService
 from ..schemas.learning import MarkRequest
 
@@ -57,3 +59,46 @@ def get_progress(course_id: str = None, document_id: str = None,
     那是学生自己的历史数据，退出课程后学习总览仍要能展示。
     """
     return _reply(LearningService.progress(current_user, course_id, document_id))
+
+
+def _coerce_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _personal_course_guard(course_id, current_user: dict):
+    """个人趋势/周报的课程参数：可省略；给了就必须是本人可访问的课程。返回 (cid, error)。"""
+    if course_id in (None, ""):
+        return None, None
+    cid = _coerce_int(course_id)
+    if cid is None:
+        return None, error(4001, "参数错误：course_id 必须为整数")
+    perm = Permissions.require_course_content(cid, current_user)
+    if not perm["ok"]:
+        return None, error(perm["code"], perm["message"])
+    return cid, None
+
+
+@router.get("/trends")
+def get_learning_trends(course_id: str = None, weeks: int = 8,
+                        current_user: dict = Depends(get_current_user)):
+    """个人学习趋势：近 N 周（默认 8）新增掌握 / 作答 / 正确率 / 活跃天数（只读本人数据）。"""
+    cid, denied = _personal_course_guard(course_id, current_user)
+    if denied is not None:
+        return denied
+    return success(build_student_trend(current_user["user_id"], cid, weeks))
+
+
+@router.get("/weekly-report")
+def get_weekly_report(course_id: str = None, week: str = None,
+                      current_user: dict = Depends(get_current_user)):
+    """个人学习周报：缺省为最近一周；可指定近 8 周内的 YYYY-Www（如 2026-W52）。"""
+    cid, denied = _personal_course_guard(course_id, current_user)
+    if denied is not None:
+        return denied
+    data = weekly_report(current_user["user_id"], cid, (week or "").strip() or None)
+    if data is None:
+        return error(4001, "参数错误：week 应为 YYYY-Www（如 2026-W52），且需在最近 8 周内")
+    return success(data)

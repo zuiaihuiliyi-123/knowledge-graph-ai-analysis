@@ -22,6 +22,37 @@
       <div class="columns">
         <section class="card">
           <div class="head">
+            <h2>学习趋势与周报</h2>
+            <p>按 ISO 周（周一开始）聚合本人学习记录与已判分作答；不做时长估算。</p>
+            <el-select v-if="weeklyWeeks.length" v-model="week" size="small"
+              aria-label="选择周报周次" @change="loadWeekly">
+              <el-option v-for="w in weeklyWeeks" :key="w" :value="w" :label="w" />
+            </el-select>
+          </div>
+          <template v-if="weekly">
+            <div class="summary">
+              <div><span>本周新增掌握</span><b>{{ weekly.overview.new_mastered }}</b></div>
+              <div><span>本周作答</span><b>{{ weekly.overview.answers }}</b></div>
+              <div><span>本周正确率</span><b>{{ weekly.overview.accuracy == null ? '—' : weekly.overview.accuracy + '%' }}</b></div>
+              <div><span>本周活跃天数</span><b>{{ weekly.overview.active_days }}</b></div>
+            </div>
+            <ul class="suggestions">
+              <li v-for="(s, i) in weekly.suggestions" :key="i">{{ s }}</li>
+            </ul>
+          </template>
+          <el-table v-if="trendWeeks.length" :data="trendWeeks" size="small">
+            <el-table-column prop="week" label="周次" width="110" />
+            <el-table-column prop="new_mastered" label="新增掌握" width="90" align="center" />
+            <el-table-column prop="answers" label="作答" width="80" align="center" />
+            <el-table-column label="正确率" width="90" align="center">
+              <template #default="{ row }">{{ row.accuracy == null ? '—' : row.accuracy + '%' }}</template>
+            </el-table-column>
+            <el-table-column prop="active_days" label="活跃天数" align="center" />
+          </el-table>
+          <el-empty v-else description="暂无学习趋势数据" :image-size="70" />
+        </section>
+        <section class="card">
+          <div class="head">
             <h2>个人学习路径</h2>
             <p>{{ profile.has_edges ? '先满足先修关系，再结合薄弱程度、复习间隔和后续依赖排序。' : '暂无可用先修关系，按薄弱程度和复习间隔排序。' }}</p>
             <p>已掌握的知识点距上次作答满 14 天后，会重新安排复习。</p>
@@ -76,6 +107,9 @@ const assessed = computed(() => points.value.filter(p => p.mastery!=null))
 const mean = computed(() => assessed.value.length ?
   Math.round(assessed.value.reduce((n,p)=>n+p.mastery,0)/assessed.value.length)+'%' : '—')
 const filtered = computed(() => points.value.filter(p => p.name.toLowerCase().includes(search.value.trim().toLowerCase())))
+const trend = ref(null), weekly = ref(null), week = ref('')
+const trendWeeks = computed(() => [...(trend.value?.weekly || [])].reverse())
+const weeklyWeeks = computed(() => weekly.value?.available_weeks || [])
 const path = computed(() => {
   const map = new Map(points.value.map(p => [p.kp_id,p]))
   return (profile.value?.path || []).map(step => ({...map.get(step.kp_id),...step}))
@@ -98,7 +132,34 @@ async function load() {
 }
 function change() {
   goal.value = search.value = ''
+  week.value = ''
   load()
+  loadTrend()
+}
+let trendSeq = 0
+async function loadWeekly() {
+  const id = ++trendSeq
+  if (!cid.value) { weekly.value = null; return }
+  try {
+    const result = await api.getWeeklyReport(cid.value, week.value)
+    if (id === trendSeq) { weekly.value = result; week.value = result.week }
+  } catch (e) {
+    if (id === trendSeq) weekly.value = null
+  }
+}
+async function loadTrend() {
+  const id = ++trendSeq
+  trend.value = null
+  weekly.value = null
+  if (!cid.value) return
+  try {
+    const result = await api.getLearningTrends(cid.value, 8)
+    if (id !== trendSeq) return
+    trend.value = result
+    await loadWeekly()
+  } catch (e) {
+    if (id === trendSeq) { trend.value = null; weekly.value = null }
+  }
 }
 async function init() {
   loading.value = true
@@ -111,6 +172,7 @@ async function init() {
     }
     if (cid.value) await load()
     else { profile.value=null; loading.value=false }
+    await loadTrend()
   } catch(e) { error.value=e.message; loading.value=false; profile.value=null }
 }
 function target(p) {

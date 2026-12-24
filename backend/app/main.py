@@ -5,6 +5,7 @@ import asyncio
 import logging
 import mimetypes
 import os
+import shutil
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -19,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from .core.ai_gateway import AIRequestError
 from .core.config import settings
 from .core.usage import UsageLimitExceeded
-from .core import metrics
+from .core import backup, metrics, observability
 from .core.database import db
 from .core.sql_database import sql_db
 from .services.document_service import DocumentService
@@ -28,10 +29,8 @@ from .api import (auth, courses, knowledge_graph, qa, learning_path, graph, docu
                   course_members, invites, profile, questions, practice, grading, study,
                   admin, admin_fusion, academic)
 
-logging.basicConfig(
-    level=getattr(logging, settings.LOG_LEVEL, logging.INFO),
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
+# 统一日志：控制台 + 可选轮转文件（LOG_TO_FILE / LOG_DIR / LOG_JSON），每条带 request_id
+observability.configure_logging()
 _logger = logging.getLogger(__name__)
 
 
@@ -98,9 +97,26 @@ async def lifespan(app: FastAPI):
             _logger.warning("Neo4j 不可达，已跳过约束/索引初始化（服务仍可启动，图谱功能会降级）")
     except Exception as exc:  # noqa: BLE001
         _logger.warning("初始化 Neo4j 索引/约束失败（图谱功能可能变慢或降级）：%s", exc)
+
+    # 定时备份（P0）：后台 asyncio 任务，首次执行在一个完整间隔之后（启动瞬间已有 auto_backup 快照）。
+    # 多 worker 部署请只在一个进程开启，或关闭它改用外部定时任务。
+    backup_task = None
+    if settings.BACKUP_SCHEDULE_ENABLED:
+        backup_task = asyncio.create_task(backup.scheduler_loop(_logger))
+        _logger.info("定时备份已启用：每 %.2f 小时一次（保留最近 %s 份）",
+                     settings.BACKUP_INTERVAL_HOURS, settings.AUTO_BACKUP_KEEP)
+
     try:
         yield
     finally:
+        if backup_task is not None:
+            backup_task.cancel()
+            try:
+                await backup_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001
+                _logger.warning("停止定时备份任务时出错（不影响退出）", exc_info=True)
         # 驱动在 lifespan 里可能是惰性创建后才存在的；关闭失败不应阻止进程退出。
         try:
             db.close()
@@ -155,25 +171,45 @@ if _FRONTEND_DIST is not None:
 
 @app.middleware("http")
 async def collect_request_metrics(request: Request, call_next):
-    """采集真实请求量与响应耗时（供管理员端「系统监控」展示）。
+    """采集请求指标 + 请求 ID + 慢请求/异常观测（供管理员端「系统监控」展示）。
 
-    只做内存计数，不写库、不落日志：监控数据本身不应该成为新的故障点或性能负担。
+    只做内存计数与环形缓冲，不写库：监控数据本身不应该成为新的故障点或性能负担。
     计数在响应返回后追加，异常路径也计入（errors），故 5xx 不会被漏掉。
 
     指标 key 使用路由模板（如 /api/v1/documents/{doc_id}）而不是原始 URL：
     否则每个文档 id / 用户 id 都会生成一个独立桶，长跑进程内存持续增长，
     管理端的「按路径统计」也会被大量一次性路径淹没。
+
+    每个请求生成 `X-Request-ID`（回写响应头并进入日志/异常记录，便于按 id 串查）。
+    超过 `SLOW_REQUEST_MS` 的请求打 warning 并进入慢请求缓冲；5xx 进入异常缓冲。
     """
     started = time.perf_counter()
+    rid = observability.new_request_id()
+    path = _metric_path(request)
     try:
-        response = await call_next(request)
-    except Exception:
-        metrics.record_request(_metric_path(request), 500,
-                               (time.perf_counter() - started) * 1000)
-        raise
-    metrics.record_request(_metric_path(request), response.status_code,
-                           (time.perf_counter() - started) * 1000)
-    return response
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            duration_ms = (time.perf_counter() - started) * 1000
+            metrics.record_request(path, 500, duration_ms)
+            if not getattr(request.state, "error_recorded", False):
+                observability.record_error(request.method, path, 500, duration_ms,
+                                           error=repr(exc))
+            raise
+        duration_ms = (time.perf_counter() - started) * 1000
+        status_code = response.status_code
+        metrics.record_request(path, status_code, duration_ms)
+        if status_code >= 500 and not getattr(request.state, "error_recorded", False):
+            observability.record_error(request.method, path, status_code, duration_ms)
+        if settings.SLOW_REQUEST_MS > 0 and duration_ms >= settings.SLOW_REQUEST_MS:
+            observability.record_slow_request(request.method, path, status_code, duration_ms)
+            _logger.warning("慢请求 %s %s status=%s 耗时 %.0f ms（阈值 %.0f ms）rid=%s",
+                            request.method, path, status_code, duration_ms,
+                            settings.SLOW_REQUEST_MS, rid)
+        response.headers["X-Request-ID"] = rid
+        return response
+    finally:
+        observability.clear_request_id()
 
 
 def _metric_path(request: Request) -> str:
@@ -245,8 +281,12 @@ async def ai_request_exception_handler(request: Request, exc: AIRequestError):
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
-    """兜底未捕获异常：记录完整堆栈到服务端日志，对外只返回固定文案。"""
+    """兜底未捕获异常：记录完整堆栈到服务端日志/异常缓冲，对外只返回固定文案。"""
     _logger.exception("未捕获异常 %s %s", request.method, request.url.path)
+    # 带上异常摘要进环形缓冲（中间件那边看到 error_recorded 就不再重复记一条）
+    observability.record_error(request.method, _metric_path(request), 500, 0.0,
+                               error=f"{type(exc).__name__}: {exc}")
+    request.state.error_recorded = True
     return _error_response(500, 5000, "服务器内部错误，请稍后重试")
 
 # 注册路由
@@ -305,24 +345,56 @@ async def health_check():
 
 @app.get("/health/deps")
 async def health_dependencies():
-    """依赖检查（readiness）：SQLite 与 Neo4j 的真实连通状态，允许较慢。
+    """依赖检查（readiness）：关系库与 Neo4j 的真实连通状态、耗时与运维信息。
 
     运维/管理端使用；前端登录页不使用该接口，避免 Neo4j 故障拖慢登录页。
+    `dependencies` 保持原有 `{"sqlite": "ok|error", "neo4j": "ok|error"}` 形状；
+    额外给出每项耗时、数据库后端与 schema 版本、上传/备份目录剩余空间，便于定位问题。
     """
     deps = {"sqlite": "ok", "neo4j": "ok"}
+    latency = {}
+    started = time.perf_counter()
     try:
-        sql_db.ping()
+        await asyncio.to_thread(sql_db.ping)
     except Exception as exc:  # noqa: BLE001
-        _logger.warning("健康检查：SQLite 不可用：%s", exc)
+        _logger.warning("健康检查：关系库不可用：%s", exc)
         deps["sqlite"] = "error"
+    latency["sqlite_ms"] = round((time.perf_counter() - started) * 1000, 1)
+
+    started = time.perf_counter()
     try:
-        db.query("RETURN 1 AS ok")
+        await asyncio.to_thread(db.query, "RETURN 1 AS ok")
     except Exception as exc:  # noqa: BLE001
         _logger.warning("健康检查：Neo4j 不可用：%s", exc)
         deps["neo4j"] = "error"
+    latency["neo4j_ms"] = round((time.perf_counter() - started) * 1000, 1)
+
+    database = {"backend": "sqlite", "schema_revision": None}
+    try:
+        from .db import dialect as _dialect
+        from .db import migrate as _migrate
+        database["backend"] = "mysql" if _dialect.is_mysql() else "sqlite"
+        if deps["sqlite"] == "ok":
+            database["schema_revision"] = _migrate.current_revision(sql_db)
+    except Exception as exc:  # noqa: BLE001 - 诊断信息取不到不影响整体健康判定
+        _logger.warning("健康检查：读取数据库版本失败：%s", exc)
+
+    def _disk(path: str):
+        try:
+            base = path if os.path.exists(path) else os.path.dirname(path)
+            usage = shutil.disk_usage(base)
+            return {"path": path, "free_gb": round(usage.free / 1024 ** 3, 2),
+                    "total_gb": round(usage.total / 1024 ** 3, 2)}
+        except OSError:
+            return None
+
     return {
         "status": "ok" if all(v == "ok" for v in deps.values()) else "degraded",
+        "version": settings.VERSION,
         "dependencies": deps,
+        "latency_ms": latency,
+        "database": database,
+        "disk": {"uploads": _disk(settings.UPLOAD_DIR), "backups": _disk(settings.BACKUP_DIR)},
     }
 
 

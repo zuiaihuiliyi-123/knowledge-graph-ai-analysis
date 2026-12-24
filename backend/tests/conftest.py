@@ -50,6 +50,10 @@ os.environ.setdefault("SECRET_KEY", "pytest-fixed-secret-key-0123456789abcdef-32
 os.environ.setdefault("TEACHER_INVITE_CODE", "TESTTEACHERCODE1")
 os.environ.setdefault("NEO4J_URI", "bolt://127.0.0.1:7687")
 os.environ.setdefault("NEO4J_PASSWORD", "unused-for-tests")
+# 定时备份调度与日志文件：测试不启动后台任务、不往仓库目录写日志
+os.environ.setdefault("BACKUP_SCHEDULE_ENABLED", "0")
+os.environ.setdefault("LOG_TO_FILE", "0")
+os.environ.setdefault("LOG_DIR", str(_TEST_ROOT / "logs"))
 
 import pytest  # noqa: E402
 

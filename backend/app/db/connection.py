@@ -8,6 +8,7 @@ import array
 import logging
 import os
 import sqlite3
+import time
 from datetime import datetime
 from ..core.config import settings
 from . import dialect
@@ -301,23 +302,40 @@ class ConnectionMixin:
                 _logger.warning("清理旧自动备份失败：%s (%s)", old, exc)
 
 
+    def _log_slow_query(self, sql: str, started: float) -> None:
+        """慢 SQL 告警：只打规范化后的 SQL 前 200 字符（不含参数值，避免日志泄漏业务数据）。"""
+        threshold = float(getattr(settings, "SLOW_QUERY_MS", 0) or 0)
+        if threshold <= 0:
+            return
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        if elapsed_ms >= threshold:
+            normalized = " ".join(str(sql).split())[:200]
+            _logger.warning("慢 SQL %.0f ms（阈值 %.0f ms）：%s", elapsed_ms, threshold, normalized)
+
+
     def _execute(self, sql: str, params: tuple = ()) -> int:
         """执行写操作，返回 lastrowid（INSERT 时的自增主键）"""
+        started = time.perf_counter()
         with self._connect() as conn:
             cur = conn.execute(sql, params)
             conn.commit()
-            return cur.lastrowid
+        self._log_slow_query(sql, started)
+        return cur.lastrowid
 
 
     def _query(self, sql: str, params: tuple = ()) -> list:
         """执行查询，返回字典列表"""
+        started = time.perf_counter()
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-            return [dict(r) for r in rows]
+        self._log_slow_query(sql, started)
+        return [dict(r) for r in rows]
 
 
     def _query_one(self, sql: str, params: tuple = ()) -> dict:
         """执行查询，返回单行字典；无结果返回 None"""
+        started = time.perf_counter()
         with self._connect() as conn:
             row = conn.execute(sql, params).fetchone()
-            return dict(row) if row else None
+        self._log_slow_query(sql, started)
+        return dict(row) if row else None

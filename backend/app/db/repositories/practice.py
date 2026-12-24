@@ -176,6 +176,34 @@ class PracticeMixin:
         )["cnt"]
 
 
+    def list_course_answers_for_analytics(self, course_id: int) -> list:
+        """课程全部作答记录（学情分析用）：带出归属知识点与「试卷快照」口径。
+
+        - **排除已退回订正**的作答（t_task_return）：退回的作答不计入正确率/掌握度，
+          与 `learning_hub.profile` 的统计口径一致；
+        - 知识点优先取试卷快照 `t_task_paper.kp_id`（作业发布后题目被改，快照不漂移），
+          没有快照时退回题目主知识点 `t_question.kp_id`；一题多知识点由服务层按
+          `t_question_kp` 展开（KP_ATTRIBUTION_MODE=all/primary）；
+        - `grade_status` 原样返回：待批（PENDING）记录只用于「最近活跃时间」，
+          不进正确率与掌握度（对错未知）。
+        """
+        return self._query(
+            """
+            SELECT r.record_id, r.user_id, r.course_id, r.document_id, r.question_id,
+                   r.is_correct, r.score, r.grade_status, r.answered_at,
+                   COALESCE(p.kp_id, q.kp_id) AS kp_id
+            FROM t_answer_record r
+            JOIN t_question q ON q.question_id = r.question_id AND q.course_id = r.course_id
+            LEFT JOIN t_study_task_answer a ON a.record_id = r.record_id
+            LEFT JOIN t_task_paper p ON p.task_id = a.task_id AND p.question_id = r.question_id
+            WHERE r.course_id = ?
+              AND NOT EXISTS (SELECT 1 FROM t_task_return x WHERE x.record_id = r.record_id)
+            ORDER BY r.record_id
+            """,
+            (course_id,),
+        )
+
+
     def count_answers_by_question(self, question_id: int) -> int:
         """某题被作答次数（题目是否可物理删除的判据：已作答过则只允许软删）"""
         return self._query_one(

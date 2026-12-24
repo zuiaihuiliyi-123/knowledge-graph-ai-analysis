@@ -129,6 +129,18 @@ class Settings:
     AUTO_BACKUP_KEEP: int = max(1, int(os.getenv("AUTO_BACKUP_KEEP", "10") or 10))
     BACKUP_DIR: str = _resolve_path(os.getenv("BACKUP_DIR", "./backup"))
 
+    # ---- 定时备份（见 core/backup.py；进程内后台任务，首次执行在一个完整间隔之后）----
+    # 多 worker 部署只建议在一个进程开启（否则多个进程同时备份），或改用外部定时任务
+    # 直接调用 backup.create_backup("scheduled")。
+    BACKUP_SCHEDULE_ENABLED: bool = (
+        os.getenv("BACKUP_SCHEDULE_ENABLED", "1").strip().lower()
+        not in ("0", "false", "no", "off")
+    )
+    BACKUP_INTERVAL_HOURS: float = max(0.01, float(os.getenv("BACKUP_INTERVAL_HOURS", "24") or 24))
+    # MySQL 模式下备份/恢复用到的客户端工具（找不到时备份接口明确报错，不静默跳过）
+    MYSQLDUMP_PATH: str = os.getenv("MYSQLDUMP_PATH", "mysqldump")
+    MYSQL_CLIENT_PATH: str = os.getenv("MYSQL_CLIENT_PATH", "mysql")
+
     # 启动恢复开关（阶段 4）：把上一进程残留的 PARSING / EXTRACTING / BUILDING 收敛为 FAILED，
     # 让教师在列表里看到失败原因并可重试（否则会永久显示「处理中」）。
     # 单 uvicorn 进程部署保持开启；多 worker 部署建议关闭，避免把另一个 worker
@@ -229,6 +241,15 @@ class Settings:
     CORS_ORIGINS: str = os.getenv(
         "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 
+    # 生产环境硬性要求：CORS 不允许通配符。前端用 Authorization: Bearer（localStorage），
+    # 放开 * 等于任意站点都能带着用户浏览器里的 token 读写接口。
+    if APP_ENV in ("prod", "production") and "*" in [
+        o.strip() for o in CORS_ORIGINS.split(",")
+    ]:
+        raise RuntimeError(
+            "生产环境（APP_ENV=production）不允许 CORS_ORIGINS 使用 *，请显式配置前端/访问域名"
+        )
+
     # 接口文档开关（/docs、/redoc、/openapi.json）。开发与答辩演示默认开启；
     # 公网长期部署建议 DOCS_ENABLED=0，避免把全部接口形状公开给陌生人。
     # 注意：单端口托管前端（FRONTEND_DIST）时，关闭文档不影响 SPA 回退。
@@ -237,8 +258,36 @@ class Settings:
         not in ("0", "false", "no", "off")
     )
 
+    # ---- 学情预警阈值（教师端「学习困难学生识别与预警」，见 services/analytics/at_risk.py）----
+    # 每条信号一个阈值，默认值来自教学常识（不是拟合出来的），调整不必改代码。
+    # 无数据的信号不会触发：例如课程还没有知识点时进度信号直接跳过，不会把所有人判成「进度低」。
+    WARNING_LOW_PROGRESS: float = max(0.0, float(os.getenv("WARNING_LOW_PROGRESS", "25") or 25))
+    WARNING_INACTIVE_DAYS: float = max(0.0, float(os.getenv("WARNING_INACTIVE_DAYS", "7") or 7))
+    WARNING_NOT_STARTED_DAYS: float = max(0.0, float(os.getenv("WARNING_NOT_STARTED_DAYS", "3") or 3))
+    WARNING_MIN_ANSWERS: int = max(0, int(os.getenv("WARNING_MIN_ANSWERS", "5") or 5))
+    WARNING_LOW_ACCURACY: float = max(0.0, float(os.getenv("WARNING_LOW_ACCURACY", "50") or 50))
+    WARNING_REPEAT_WRONG: int = max(1, int(os.getenv("WARNING_REPEAT_WRONG", "2") or 2))
+
     # 日志级别（DEBUG/INFO/WARNING/ERROR）
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
+
+    # ---- 运行日志与异常观测（见 core/observability.py）----
+    # LOG_TO_FILE=1 时同时写轮转文件（LOG_DIR/LOG_FILE，默认 backend/logs/app.log，已在 .gitignore 中）；
+    # 容器/生产环境建议开启并挂载日志卷。LOG_JSON=1 输出单行 JSON（便于采集）。
+    LOG_TO_FILE: bool = (
+        os.getenv("LOG_TO_FILE", "1").strip().lower() not in ("0", "false", "no", "off")
+    )
+    LOG_DIR: str = _resolve_path(os.getenv("LOG_DIR", "./logs"))
+    LOG_FILE: str = os.getenv("LOG_FILE", "app.log")
+    LOG_MAX_BYTES: int = max(1024, int(os.getenv("LOG_MAX_BYTES", str(10 * 1024 * 1024)) or 10 * 1024 * 1024))
+    LOG_BACKUP_COUNT: int = max(0, int(os.getenv("LOG_BACKUP_COUNT", "5") or 5))
+    LOG_JSON: bool = (
+        os.getenv("LOG_JSON", "0").strip().lower() not in ("0", "false", "no", "off")
+    )
+    # 慢请求阈值（毫秒）：超过即打 warning 并进「慢请求」环形缓冲；<=0 关闭慢请求告警
+    SLOW_REQUEST_MS: float = float(os.getenv("SLOW_REQUEST_MS", "2000") or 2000)
+    # 慢 SQL 阈值（毫秒）：超过即打 warning；<=0 关闭
+    SLOW_QUERY_MS: float = float(os.getenv("SLOW_QUERY_MS", "500") or 500)
 
     @property
     def cors_origins(self) -> list:

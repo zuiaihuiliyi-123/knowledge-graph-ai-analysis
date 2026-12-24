@@ -11,6 +11,7 @@
 """
 from fastapi import APIRouter, Depends, Request
 
+from ..core import backup, observability
 from ..core.dependencies import require_admin, require_platform_admin
 from ..core.response import success, error
 from ..services.admin_service import AdminService
@@ -308,6 +309,45 @@ def system_status(admin: dict = Depends(require_admin)):
     探测不到的组件返回 available=false 并说明原因，不伪造「正常」。
     """
     return _reply(AdminService.system_status())
+
+
+@router.get("/system/diagnostics")
+def system_diagnostics(admin: dict = Depends(require_admin)):
+    """运维诊断：日志配置与文件列表、最近异常、慢请求、当前运行指标（均为内存记录）。"""
+    return success(observability.diagnostics())
+
+
+@router.get("/system/logs")
+def system_log_tail(name: str = None, lines: int = 100, admin: dict = Depends(require_admin)):
+    """读取日志文件末尾若干行（只允许 LOG_DIR 内的日志文件，防目录穿越）。"""
+    data = observability.read_log_tail(name, lines)
+    if not data["ok"]:
+        return error(2002, data["message"])
+    return success(data)
+
+
+# ---------- 数据库备份（P0：自动备份与恢复机制） ----------
+
+
+@router.get("/backups")
+def list_backups(admin: dict = Depends(require_admin)):
+    """备份列表与配置（只读，不触发任何备份动作）。"""
+    return success(backup.backup_status())
+
+
+@router.post("/backups")
+def create_backup(request: Request, admin: dict = Depends(require_admin)):
+    """立即备份一次（SQLite 官方 backup API；MySQL 走 mysqldump），并写审计日志。"""
+    result = backup.create_backup("manual")
+    data = result.get("data") or {}
+    AdminService.write_audit(
+        admin, "backup.create", "backup", data.get("file"),
+        result="success" if result["ok"] else "failure",
+        detail=(data.get("file") or result.get("message") or "")[:500], request=request,
+    )
+    if result["ok"]:
+        return success(data)
+    return error(result["code"], result["message"])
 
 
 # ---------- 审计日志 ----------
