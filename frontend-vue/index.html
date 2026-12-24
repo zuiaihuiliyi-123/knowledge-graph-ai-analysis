@@ -3,7 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="基于 AIGC 的课程知识图谱智能构建与学习系统：课程文档解析、知识图谱、智能问答与个性化学习路径。" />
+    <meta name="theme-color" content="#f3f5fb" />
     <title>课程知识图谱智能构建与学习系统</title>
+    <script>
+      // 首帧前恢复主题，避免深色模式刷新时出现一整屏白色闪烁
+      (function () {
+        try {
+          var pref = localStorage.getItem('kg_theme') || 'system'
+          var dark = pref === 'dark' || (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.classList.toggle('dark', dark)
+          document.documentElement.dataset.themeMode = pref
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+        } catch (e) { /* 存储不可用时使用浅色默认 */ }
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

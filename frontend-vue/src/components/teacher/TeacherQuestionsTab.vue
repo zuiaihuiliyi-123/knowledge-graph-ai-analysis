@@ -56,16 +56,18 @@
             <div class="class-kpi-label">解答题</div>
           </div>
           <!-- 一键直达「主观题批改」页（标签栏 tab 较多时该页可能被溢出隐藏，故给显式入口） -->
-          <div
-            class="class-kpi"
+          <button
+            type="button"
+            class="class-kpi class-kpi-button"
             :class="{ highlight: (questionStats?.pending_count ?? 0) > 0 }"
-            style="cursor: pointer"
             title="点击进入「主观题批改」"
             @click="emit('go-grading')"
           >
             <div class="class-kpi-value">{{ questionStats?.pending_count ?? 0 }}</div>
-            <div class="class-kpi-label">待批改 ›</div>
-          </div>
+            <div class="class-kpi-label">
+              待批改<span class="class-kpi-arrow" aria-hidden="true">›</span>
+            </div>
+          </button>
           <div class="class-kpi">
             <div class="class-kpi-value">{{ questionStats?.answer_count ?? 0 }}</div>
             <div class="class-kpi-label">累计作答</div>
@@ -156,7 +158,7 @@
       <el-card class="page-card">
         <div class="chart-title-line"><el-icon><Files /></el-icon> 题目列表</div>
 
-        <div class="table-toolbar">
+        <div class="table-toolbar questions-toolbar">
           <el-select v-model="questionDocFilter" placeholder="全部文档（含课程通用题）" clearable style="width: 210px" @change="applyFilters">
             <el-option v-for="d in documents" :key="d.doc_id" :label="d.file_name" :value="String(d.doc_id)" />
           </el-select>
@@ -194,12 +196,13 @@
 
         <el-table
           ref="tableRef"
+          class="questions-table"
           :data="questionList"
           v-loading="questionsLoading"
           row-key="question_id"
           @selection-change="onSelectionChange"
         >
-          <el-table-column type="selection" width="46" fixed="left" />
+          <el-table-column type="selection" width="46" :fixed="isMobile ? false : 'left'" />
           <el-table-column prop="stem" label="题干" min-width="260" show-overflow-tooltip />
           <el-table-column label="题型" width="90">
             <template #default="{ row }">
@@ -227,7 +230,7 @@
               <el-tag size="small" :type="row.is_active ? 'success' : 'info'">{{ row.is_active ? '启用' : '停用' }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="200" fixed="right">
+          <el-table-column label="操作" width="200" :fixed="isMobile ? false : 'right'">
             <template #default="{ row }">
               <el-button size="small" type="primary" link @click="openQuestionForm(row)">编辑</el-button>
               <el-button size="small" link @click="toggleQuestionActive(row)">{{ row.is_active ? '停用' : '启用' }}</el-button>
@@ -238,6 +241,45 @@
             <el-empty description="本课程还没有题目，点击「新增题目」开始" :image-size="80" />
           </template>
         </el-table>
+
+        <!-- 移动端 / 窄屏：题目卡片列表（避免宽表横向滚动才能点到操作列） -->
+        <div class="questions-cards">
+          <el-empty
+            v-if="!questionsLoading && !questionList.length"
+            description="本课程还没有题目，点击「新增题目」开始"
+            :image-size="80"
+          />
+          <article
+            v-for="row in questionList"
+            :key="`qcard-${row.question_id}`"
+            class="question-card"
+            :class="{ 'is-selected': selectedIds.includes(row.question_id) }"
+          >
+            <header class="question-card-head">
+              <el-checkbox
+                :model-value="selectedIds.includes(row.question_id)"
+                :aria-label="`选择题目：${row.stem}`"
+                @change="toggleQuestionSelection(row, $event)"
+              />
+              <el-tag size="small" effect="plain">{{ row.q_type_label || questionTypeLabel(row.q_type) }}</el-tag>
+              <el-tag size="small" :type="row.is_active ? 'success' : 'info'">{{ row.is_active ? '启用' : '停用' }}</el-tag>
+              <el-tag v-if="row.difficulty" size="small" type="info" effect="plain">
+                难度 {{ '★'.repeat(row.difficulty || 0) }}
+              </el-tag>
+            </header>
+            <div class="question-card-stem">{{ row.stem }}</div>
+            <div class="question-card-meta">
+              <span>知识点：{{ row.kp_id ? (kpNameById(row.kp_id) || row.kp_id) : '课程通用' }}</span>
+              <span v-if="row.attempts">作答 {{ row.attempts }} 次 · 正确率 {{ row.correct_rate }}%</span>
+              <span>收藏 {{ row.favorite_count ?? 0 }}</span>
+            </div>
+            <div class="question-card-actions">
+              <el-button size="small" type="primary" plain @click="openQuestionForm(row)">编辑</el-button>
+              <el-button size="small" @click="toggleQuestionActive(row)">{{ row.is_active ? '停用' : '启用' }}</el-button>
+              <el-button size="small" type="danger" plain @click="removeQuestion(row)">删除</el-button>
+            </div>
+          </article>
+        </div>
 
         <el-pagination
           v-if="questionTotal > questionPageSize"
@@ -291,7 +333,7 @@
 </template>
 
 <script setup>
-import { ref, toRef } from 'vue'
+import { computed, ref, toRef, watch } from 'vue'
 import {
   Collection, Aim, WarningFilled, CircleCheckFilled, Files, Refresh, Plus, MagicStick, Upload, Star, Search,
 } from '@element-plus/icons-vue'
@@ -302,6 +344,7 @@ import QuestionImportDialog from './QuestionImportDialog.vue'
 import QuestionFavoritesDialog from './QuestionFavoritesDialog.vue'
 import TeacherContextBar from './TeacherContextBar.vue'
 import { useTeacherQuestions } from '../../composables/teacher/useTeacherQuestions'
+import { useMediaQuery } from '../../composables/useMediaQuery'
 import { QUESTION_TYPES } from '../../utils/question'
 
 const props = defineProps({
@@ -357,6 +400,21 @@ const {
 // ---------------- 批量选择 ----------------
 const tableRef = ref(null)
 const selectedRows = ref([])
+const isMobile = useMediaQuery('(max-width: 900px)')
+const selectedIds = computed(() => selectedRows.value.map((r) => r.question_id))
+
+/** 移动端卡片勾选：与桌面表格共用 selectedRows（批量操作条 / 批量接口只认它） */
+function toggleQuestionSelection(row, checked) {
+  const id = row?.question_id
+  if (id === undefined || id === null) return
+  if (checked) {
+    if (!selectedRows.value.some((r) => r.question_id === id)) {
+      selectedRows.value = [...selectedRows.value, row]
+    }
+  } else {
+    selectedRows.value = selectedRows.value.filter((r) => r.question_id !== id)
+  }
+}
 
 function onSelectionChange(rows) {
   selectedRows.value = rows
@@ -366,6 +424,9 @@ function clearSelection() {
   tableRef.value?.clearSelection()
   selectedRows.value = []
 }
+
+// 桌面表格 ↔ 移动卡片切换时清空选择，避免两边勾选态不一致
+watch(isMobile, () => clearSelection())
 
 async function runBatchActive(activeFlag) {
   const rows = selectedRows.value
@@ -412,7 +473,7 @@ function applyFilters() {
   flex: 1;
   padding: 14px 16px;
   border-radius: 10px;
-  background: #fafbfc;
+  background: var(--bg-card, #fafbfc);
   border: 1px solid #f0f2f5;
 }
 .class-kpi-value {
@@ -493,18 +554,18 @@ function applyFilters() {
   margin-bottom: 12px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: #f2f6ff;
-  border: 1px solid #d8e4ff;
+  background: var(--brand-50, #f2f6ff);
+  border: 1px solid var(--brand-200, #d8e4ff);
 }
 
 .batch-count {
   font-size: 13px;
-  color: #3d4d66;
+  color: var(--text-regular, #3d4d66);
   margin-right: 4px;
 }
 
 .batch-count b {
-  color: #2f6fd0;
+  color: var(--brand-600, #2f6fd0);
 }
 
 /* v2 视觉增强 */
@@ -518,7 +579,7 @@ function applyFilters() {
   margin-right: 2px;
 }
 .class-kpi {
-  background: #fff;
+  background: var(--bg-card, #fff);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);
@@ -527,4 +588,115 @@ function applyFilters() {
 .class-kpi:hover { transform: translateY(-2px); }
 .class-kpi-value { color: var(--brand-600); font-family: var(--font-family-number); }
 .coverage-tag { border-radius: 999px; }
+
+/* 「待批改」快捷卡片是真实 button：重置默认外观并给出键盘焦点 */
+.class-kpi-button {
+  position: relative;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+}
+.class-kpi-arrow {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  line-height: 1;
+  font-size: 16px;
+  color: #c0c4cc;
+  transition: transform .2s, color .2s;
+}
+.class-kpi-button:hover .class-kpi-arrow {
+  color: var(--brand-600);
+  transform: translateX(2px);
+}
+.class-kpi-button:focus-visible {
+  outline: 2px solid var(--brand-500, #4f6ef7);
+  outline-offset: 2px;
+}
+.questions-cards { display: none; }
+
+/* ===== 移动端 / 窄屏适配 ===== */
+@media (max-width: 900px) {
+  .chart-title-line { flex-wrap: wrap; }
+  .class-note {
+    flex-basis: 100%;
+    margin-left: 0;
+    line-height: 1.6;
+  }
+  .class-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 10px;
+  }
+  .class-kpi { padding: 12px 14px; }
+  .questions-toolbar > .el-select {
+    width: calc(50% - 6px) !important;
+    min-width: 0;
+  }
+  .questions-toolbar > .el-input {
+    flex: 1 1 100%;
+    width: 100% !important;
+    min-width: 0;
+  }
+  .questions-toolbar > .el-button {
+    flex: 1 1 calc(50% - 6px);
+    margin-left: 0 !important;
+    min-height: 36px;
+  }
+  .questions-table { display: none; }
+  .questions-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .question-card {
+    border: 1px solid var(--border-light, #ebeef5);
+    border-radius: 10px;
+    padding: 12px;
+    background: var(--bg-card, #fff);
+    transition: border-color .18s, box-shadow .18s;
+  }
+  .question-card.is-selected {
+    border-color: var(--brand-500, #4f6ef7);
+    box-shadow: 0 0 0 2px rgba(79, 110, 247, .12);
+  }
+  .question-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .question-card-stem {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.7;
+    margin-bottom: 8px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .question-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-secondary, #909399);
+    margin-bottom: 10px;
+    word-break: break-word;
+  }
+  .question-card-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .question-card-actions .el-button {
+    flex: 1;
+    margin-left: 0;
+    min-height: 36px;
+  }
+  .batch-bar { flex-wrap: wrap; }
+  .table-pagination { justify-content: center; flex-wrap: wrap; }
+}
 </style>

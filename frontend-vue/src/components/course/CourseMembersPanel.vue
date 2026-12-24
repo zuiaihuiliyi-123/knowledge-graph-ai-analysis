@@ -531,18 +531,18 @@ watch(() => props.courseId, () => {
   margin-bottom: 12px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: #f2f6ff;
-  border: 1px solid #d8e4ff;
+  background: var(--brand-50, #f2f6ff);
+  border: 1px solid var(--brand-200, #d8e4ff);
 }
 
 .batch-count {
   font-size: 13px;
-  color: #3d4d66;
+  color: var(--text-regular, #3d4d66);
   margin-right: 4px;
 }
 
 .batch-count b {
-  color: #2f6fd0;
+  color: var(--brand-600, #2f6fd0);
 }
 .member-name {
   min-width: 0;
@@ -597,7 +597,7 @@ watch(() => props.courseId, () => {
 
 /* ===== v2 视觉增强 ===== */
 .stat-box {
-  background: #fff;
+  background: var(--bg-card, #fff);
   border: 1px solid var(--border-light);
   box-shadow: var(--shadow-card);
   transition: transform .22s ease, box-shadow .22s ease;

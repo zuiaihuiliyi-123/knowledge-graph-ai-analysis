@@ -125,7 +125,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
 import {
@@ -134,9 +134,11 @@ import {
 } from '@element-plus/icons-vue'
 import { api } from '../api'
 import { useAppStore } from '../stores/app'
+import { useTheme } from '../composables/useTheme'
 
 const router = useRouter()
 const store = useAppStore()
+const { isDark } = useTheme()
 
 const donutChartRef = ref(null)
 const relChartRef = ref(null)
@@ -222,7 +224,7 @@ function emptyGraphic() {
     type: 'text',
     left: 'center',
     top: 'middle',
-    style: { text: '暂无数据', fill: '#b6bfd2', fontSize: 14 },
+    style: { text: '暂无数据', fill: chartPalette().muted, fontSize: 14 },
   }
 }
 
@@ -254,8 +256,13 @@ async function refreshStats() {
   initRelationChart()
 }
 
-const AXIS_LABEL = '#8590a8'
-const SPLIT = '#eef1f7'
+/** 图表画在 canvas 上，吃不到 CSS 变量，需要按当前主题取一组等价色值 */
+function chartPalette() {
+  return isDark.value
+    ? { axis: '#a6b3cd', split: '#263252', text: '#c8d1e6', strong: '#edf1fb', muted: '#8a97b4', pieBorder: '#141b30' }
+    : { axis: '#8590a8', split: '#eef1f7', text: '#4a5468', strong: '#1c2438', muted: '#b6bfd2', pieBorder: '#fff' }
+}
+
 const TOOLTIP = {
   backgroundColor: 'rgba(28,36,56,.92)',
   borderWidth: 0,
@@ -266,6 +273,7 @@ const TOOLTIP = {
 function initDonutChart() {
   if (!donutChartRef.value) return
   donutChart = echarts.init(donutChartRef.value)
+  const p = chartPalette()
   const data = [
     { name: '知识点', value: stats.value.node_count, itemStyle: { color: '#5b8def' } },
     { name: '知识关系', value: stats.value.edge_count, itemStyle: { color: '#f4587a' } },
@@ -283,13 +291,13 @@ function initDonutChart() {
       itemWidth: 8,
       itemHeight: 8,
       itemGap: 12,
-      textStyle: { color: '#4a5468', fontSize: 11.5 },
+      textStyle: { color: p.text, fontSize: 11.5 },
     },
     series: [{
       type: 'pie',
       radius: ['48%', '70%'],
       center: ['50%', '44%'],
-      itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
+      itemStyle: { borderRadius: 6, borderColor: p.pieBorder, borderWidth: 2 },
       label: { show: false },
       emphasis: { scale: true, scaleSize: 5 },
       data,
@@ -299,8 +307,8 @@ function initDonutChart() {
     option.graphic = emptyGraphic()
   } else {
     option.graphic = [
-      { type: 'text', left: 'center', top: '35%', style: { text: fmt(total), fontSize: 22, fontWeight: 700, fill: '#1c2438', textAlign: 'center' } },
-      { type: 'text', left: 'center', top: '46%', style: { text: '数据总量', fontSize: 11.5, fill: '#8590a8', textAlign: 'center' } },
+      { type: 'text', left: 'center', top: '35%', style: { text: fmt(total), fontSize: 22, fontWeight: 700, fill: p.strong, textAlign: 'center' } },
+      { type: 'text', left: 'center', top: '46%', style: { text: '数据总量', fontSize: 11.5, fill: p.axis, textAlign: 'center' } },
     ]
   }
   donutChart.setOption(option)
@@ -310,6 +318,7 @@ function initDonutChart() {
 function initRelationChart() {
   if (!relChartRef.value) return
   relChart = echarts.init(relChartRef.value)
+  const p = chartPalette()
   const dist = stats.value.relation_distribution || {}
   const labels = Object.keys(dist)
   const values = labels.map((l) => dist[l])
@@ -320,21 +329,21 @@ function initRelationChart() {
     xAxis: {
       type: 'value',
       minInterval: 1,
-      axisLabel: { color: AXIS_LABEL },
-      splitLine: { lineStyle: { color: SPLIT, type: 'dashed' } },
+      axisLabel: { color: p.axis },
+      splitLine: { lineStyle: { color: p.split, type: 'dashed' } },
     },
     yAxis: {
       type: 'category',
       inverse: true,
       data: labels,
-      axisLabel: { color: '#4a5468', fontSize: 12 },
-      axisLine: { lineStyle: { color: SPLIT } },
+      axisLabel: { color: p.text, fontSize: 12 },
+      axisLine: { lineStyle: { color: p.split } },
       axisTick: { show: false },
     },
     series: [{
       type: 'bar',
       barWidth: '46%',
-      label: { show: true, position: 'right', color: '#4a5468', fontSize: 12, fontWeight: 600 },
+      label: { show: true, position: 'right', color: p.text, fontSize: 12, fontWeight: 600 },
       itemStyle: {
         borderRadius: [0, 7, 7, 0],
         color: (p) => {
@@ -356,6 +365,17 @@ function handleResize() {
   donutChart?.resize()
   relChart?.resize()
 }
+
+/** 切换主题后 canvas 不会随 CSS 变量重绘，需按新配色重建两个图表 */
+watch(isDark, async () => {
+  await nextTick()
+  donutChart?.dispose()
+  relChart?.dispose()
+  donutChart = null
+  relChart = null
+  initDonutChart()
+  initRelationChart()
+})
 
 onMounted(async () => {
   await refreshStats()
@@ -585,9 +605,9 @@ onBeforeUnmount(() => {
   margin-left: auto;
   font-size: 11.5px;
   font-weight: 500;
-  color: #4f6ef7;
-  background: rgba(79, 110, 247, .08);
-  border: 1px solid rgba(79, 110, 247, .18);
+  color: var(--brand-600, #4f6ef7);
+  background: var(--brand-50, rgba(79, 110, 247, .08));
+  border: 1px solid var(--brand-200, rgba(79, 110, 247, .18));
   padding: 1px 9px;
   border-radius: 999px;
   white-space: nowrap;
@@ -611,7 +631,7 @@ onBeforeUnmount(() => {
   padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--border-light, #ebeef5);
-  background: #fafbfe;
+  background: var(--bg-soft, #fafbfe);
   cursor: pointer;
   transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
 }
@@ -637,7 +657,7 @@ onBeforeUnmount(() => {
 .course-name {
   font-size: 13.5px;
   font-weight: 600;
-  color: #1c2438;
+  color: var(--text-primary, #1c2438);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -646,7 +666,7 @@ onBeforeUnmount(() => {
 .course-bar {
   height: 5px;
   border-radius: 3px;
-  background: #eef1f7;
+  background: var(--border-light, #eef1f7);
   overflow: hidden;
 }
 .course-bar i {
@@ -662,7 +682,7 @@ onBeforeUnmount(() => {
 }
 .cm {
   font-size: 11.5px;
-  color: #8590a8;
+  color: var(--text-secondary, #8590a8);
   white-space: nowrap;
   text-align: right;
 }
@@ -670,7 +690,7 @@ onBeforeUnmount(() => {
   display: block;
   font-size: 15px;
   font-weight: 700;
-  color: #1c2438;
+  color: var(--text-primary, #1c2438);
   font-family: var(--font-family-number, inherit);
 }
 .course-empty {
@@ -678,7 +698,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #b6bfd2;
+  color: var(--text-muted, #b6bfd2);
   font-size: 14px;
 }
 

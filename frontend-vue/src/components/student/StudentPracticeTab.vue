@@ -10,7 +10,7 @@
       <!-- 练习设置 + 我的练习统计 -->
       <el-card class="page-card">
         <div class="chart-title-line"><el-icon><Opportunity /></el-icon> 练习设置</div>
-        <div class="table-toolbar">
+        <div class="table-toolbar practice-settings">
           <el-radio-group v-model="practiceScope">
             <el-radio value="document">本学习资料</el-radio>
             <el-radio value="course">整门课程</el-radio>
@@ -145,9 +145,9 @@
                   <span class="practice-blank-label">{{ b.label }}</span>
                   <el-input
                     v-model="practiceAnswers[currentPracticeQuestion.question_id][b.key]"
+                    class="practice-blank-input"
                     :placeholder="b.hint || '填写答案'"
                     :disabled="!!practiceResults[currentPracticeQuestion.question_id]"
-                    style="width: 260px"
                   />
                 </div>
               </div>
@@ -190,6 +190,13 @@
                 </div>
                 <div v-if="practiceResults[currentPracticeQuestion.question_id].analysis" class="practice-analysis">
                   解析：{{ practiceResults[currentPracticeQuestion.question_id].analysis }}
+                </div>
+                <div
+                  v-if="practiceResults[currentPracticeQuestion.question_id].pending"
+                  class="practice-analysis"
+                >
+                  教师批改后可在「批改结果」查看得分、评语与参考答案。
+                  <el-button link type="primary" size="small" @click="practiceSubTab = 'records'">去查看</el-button>
                 </div>
               </div>
 
@@ -293,16 +300,88 @@
             </el-table>
           </el-card>
         </el-tab-pane>
+
+        <!-- 子页 4：批改结果（我的答题记录；待批改主观题在此等待教师给分与评语） -->
+        <el-tab-pane name="records">
+          <template #label>
+            <span class="tab-label">
+              <el-icon><Tickets /></el-icon>批改结果
+              <span v-if="(practiceStats?.pending_count ?? 0) > 0" class="record-pending-count">
+                {{ practiceStats.pending_count }}
+              </span>
+            </span>
+          </template>
+          <el-card class="page-card">
+            <div class="records-toolbar">
+              <el-radio-group v-model="recordFilter" size="small">
+                <el-radio-button value="all">全部 {{ recordSummary?.total ?? 0 }}</el-radio-button>
+                <el-radio-button value="pending">待批改 {{ recordSummary?.pending_count ?? 0 }}</el-radio-button>
+                <el-radio-button value="graded">已批改 {{ recordSummary?.graded_count ?? 0 }}</el-radio-button>
+              </el-radio-group>
+              <el-button :icon="Refresh" size="small" :loading="recordLoading" @click="loadRecords">刷新批改结果</el-button>
+              <span class="practice-tip">
+                按上方「本学习资料 / 整门课程」范围显示我的答题记录；待批改的主观题在教师批改后显示得分、评语与参考答案。
+              </span>
+            </div>
+            <div v-loading="recordLoading" class="record-list">
+              <el-empty
+                v-if="!recordLoading && !filteredRecords.length"
+                :description="recordEmptyText"
+                :image-size="80"
+              />
+              <article
+                v-for="r in filteredRecords"
+                :key="r.record_id"
+                class="record-card"
+                :class="{ 'record-pending': r.pending }"
+              >
+                <header class="record-head">
+                  <el-tag size="small" effect="plain">{{ r.q_type_label }}</el-tag>
+                  <el-tag v-if="r.pending" size="small" type="warning" effect="plain">待教师批改</el-tag>
+                  <el-tag v-else size="small" :type="r.is_correct ? 'success' : 'danger'" effect="plain">
+                    {{ r.score ?? 0 }} 分 · {{ r.is_correct ? '已通过' : '未通过' }}
+                  </el-tag>
+                  <span class="record-time">{{ r.answered_at }}</span>
+                </header>
+                <div class="record-stem">{{ r.stem }}</div>
+                <div class="record-row">
+                  <span class="record-label">我的作答</span>
+                  <span class="record-value">{{ formatAnswer(r.user_answer) }}</span>
+                </div>
+                <template v-if="r.pending">
+                  <div class="record-tip">
+                    已提交，等待教师批改。批改后这里会显示得分、教师评语和参考答案，可稍后点「刷新批改结果」查看。
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="record-row">
+                    <span class="record-label">参考答案</span>
+                    <span class="record-value">{{ formatAnswer(r.correct_answer) }}</span>
+                  </div>
+                  <div class="record-row">
+                    <span class="record-label">教师评语</span>
+                    <span class="record-value">{{ r.comment || '老师暂未填写评语' }}</span>
+                  </div>
+                  <div v-if="r.analysis" class="record-row">
+                    <span class="record-label">解析</span>
+                    <span class="record-value">{{ r.analysis }}</span>
+                  </div>
+                </template>
+                <footer v-if="r.graded_at" class="record-foot">批改时间：{{ r.graded_at }}</footer>
+              </article>
+            </div>
+          </el-card>
+        </el-tab-pane>
       </el-tabs>
     </template>
   </div>
 </template>
 
 <script setup>
-import { toRef } from 'vue'
+import { computed, ref, toRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
-  DataAnalysis, EditPen, MagicStick, Opportunity, Refresh, Star, StarFilled, WarningFilled,
+  DataAnalysis, EditPen, MagicStick, Opportunity, Refresh, Star, StarFilled, Tickets, WarningFilled,
 } from '@element-plus/icons-vue'
 import { useStudentPractice } from '../../composables/student/useStudentPractice'
 
@@ -338,6 +417,9 @@ const {
   wrongLoading,
   myQuestionFavs,
   myQuestionFavLoading,
+  recordList,
+  recordSummary,
+  recordLoading,
   currentPracticeQuestion,
   formatAnswer,
   resultText,
@@ -351,6 +433,7 @@ const {
   togglePracticeFavorite,
   loadWrongBook,
   loadMyQuestionFavorites,
+  loadRecords,
   redoQuestion,
 } = useStudentPractice({
   courseId: toRef(props, 'courseId'),
@@ -358,6 +441,24 @@ const {
   ctxKey: toRef(props, 'ctxKey'),
   active: toRef(props, 'active'),
   graphNodes: toRef(props, 'graphNodes'),
+})
+
+/** 「批改结果」筛选：全部 / 待批改 / 已批改（客户端对当前范围的结果过滤） */
+const recordFilter = ref('all')
+const filteredRecords = computed(() => {
+  if (recordFilter.value === 'pending') return recordList.value.filter((r) => r.pending)
+  if (recordFilter.value === 'graded') return recordList.value.filter((r) => !r.pending)
+  return recordList.value
+})
+const recordEmptyText = computed(() => {
+  if (recordFilter.value === 'pending') return '没有待批改的作答'
+  if (recordFilter.value === 'graded') return '还没有已批改的记录'
+  return '还没有答题记录，提交答案后会出现在这里'
+})
+
+// 切换「本学习资料 / 整门课程」时，若正停留在批改结果页则按新范围刷新
+watch(() => [practiceScope.value, props.documentId], () => {
+  if (practiceSubTab.value === 'records') loadRecords()
 })
 
 /** 查看该题关联的知识点（切到图谱浏览并打开详情抽屉） */
@@ -546,7 +647,7 @@ function viewPracticeKp(q) {
 
 /* v2 视觉增强 */
 .practice-kpi {
-  background: #fff;
+  background: var(--bg-card, #fff);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);
@@ -573,5 +674,137 @@ function viewPracticeKp(q) {
 .practice-result.bad {
   border-left-color: var(--danger);
   background: rgba(244, 88, 122, .08);
+}
+
+/* ===== 答题输入 / 操作区：桌面铺满可用宽度，窄屏自然换行 ===== */
+.practice-blank-input {
+  flex: 1;
+  min-width: 0;
+  max-width: 560px;
+}
+.practice-actions .el-button {
+  margin-left: 0;
+}
+
+/* ===== 批改结果（我的答题记录） ===== */
+.record-pending-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 9px;
+  background: var(--warning, #e6a23c);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.records-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.records-toolbar .practice-tip {
+  flex-basis: 100%;
+  line-height: 1.6;
+}
+.record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 80px;
+}
+.record-card {
+  border: 1px solid var(--border-light, #ebeef5);
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: var(--bg-card, #fff);
+}
+.record-card.record-pending {
+  border-left: 3px solid var(--warning, #e6a23c);
+}
+.record-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.record-time {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-secondary, #909399);
+}
+.record-stem {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.7;
+  margin-bottom: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.record-row {
+  display: flex;
+  gap: 10px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  margin-bottom: 4px;
+}
+.record-label {
+  flex: 0 0 auto;
+  min-width: 64px;
+  color: var(--text-secondary, #909399);
+}
+.record-value {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary, #303133);
+}
+.record-tip {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fdf6ec;
+  color: #a87120;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.record-foot {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-secondary, #909399);
+}
+
+@media (max-width: 767px) {
+  /* 设置区：下拉两列、按钮整行，避免横向溢出 */
+  .practice-settings > .el-radio-group { width: 100%; }
+  .practice-settings > .el-select {
+    width: calc(50% - 5px) !important;
+    min-width: 0;
+  }
+  .practice-settings > .el-button {
+    flex: 1 1 100%;
+    margin-left: 0 !important;
+    min-height: 40px;
+  }
+  .practice-head-actions { width: 100%; }
+  .practice-head-actions .el-button { flex: 1; margin-left: 0; }
+  .practice-blank-row { gap: 8px; }
+  .practice-blank-input { max-width: none; }
+  .practice-actions { flex-wrap: wrap; }
+  .practice-actions .el-button { flex: 1 1 auto; min-height: 40px; }
+  .record-card { padding: 12px; }
+  .record-head .record-time { flex-basis: 100%; margin-left: 0; }
+  .record-row { flex-direction: column; gap: 2px; }
+  .record-label { min-width: 0; }
+  :deep(.el-tabs__item) { padding: 0 10px !important; }
+  .tab-label .el-icon { display: none; }
 }
 </style>

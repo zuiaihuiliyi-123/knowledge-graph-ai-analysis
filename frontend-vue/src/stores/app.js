@@ -168,11 +168,19 @@ export const useAppStore = defineStore('app', {
     },
 
     /** 收起 / 展开侧栏（持久化到 localStorage） */
-    toggleSidebar() {
-      this.sidebarCollapsed = !this.sidebarCollapsed
+    /**
+     * 设置侧栏折叠状态。
+     * persist=false 仅用于按视口自动收起（平板），不写入用户偏好，避免污染桌面端。
+     */
+    setSidebarCollapsed(collapsed, persist = true) {
+      this.sidebarCollapsed = collapsed
+      if (!persist) return
       try {
-        localStorage.setItem(SIDEBAR_KEY, this.sidebarCollapsed ? '1' : '0')
+        localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0')
       } catch { /* 存储不可用时仅本次会话生效 */ }
+    },
+    toggleSidebar() {
+      this.setSidebarCollapsed(!this.sidebarCollapsed)
     },
 
     /** 关闭右下角后端服务状态浮窗：本次登录会话内不再显示，下次登录重新出现 */

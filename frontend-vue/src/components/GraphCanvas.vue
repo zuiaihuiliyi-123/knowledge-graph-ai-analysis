@@ -137,6 +137,7 @@ import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Graph } from '@antv/g6'
 import { Filter, ArrowDown, Loading, WarningFilled, ZoomIn, ZoomOut, Aim } from '@element-plus/icons-vue'
 import { api } from '../api'
+import { useTheme } from '../composables/useTheme'
 import {
   NODE_TYPES,
   EDGE_TYPE_LABELS,
@@ -204,8 +205,9 @@ let renderQueued = false // 渲染期间又来了渲染请求：跑完当前这�
 let resizeObserver = null
 let resizeTimer = null
 
-// 节点状态 / 强调统一使用中性深色（--text-primary），避免与知识点类型色（蓝/红/橙/绿）重合
-const STATE_STROKE = '#303133'
+// 节点状态 / 强调统一使用中性色（浅色主题深灰、深色主题浅灰），避免与知识点类型色重合
+const { isDark } = useTheme()
+const stateStroke = () => (isDark.value ? '#e4eaff' : '#303133')
 
 // ---------------------------------------------------------------
 // UI 外壳状态（与 G6 渲染/数据无关，仅图例折叠展示）
@@ -457,6 +459,7 @@ function layoutOption(mode, focusNodeId) {
 
 async function initGraph() {
   if (graph) return
+  const dark = isDark.value
   graph = new Graph({
     container: containerRef.value,
     autoFit: 'view',
@@ -466,7 +469,7 @@ async function initGraph() {
         size: 34,
         labelPlacement: 'bottom',
         labelFontSize: 12,
-        labelFill: '#303133',
+        labelFill: dark ? '#e4eaff' : '#303133',
         labelMaxWidth: 140,
       },
     },
@@ -475,9 +478,9 @@ async function initGraph() {
         endArrow: true,
         lineWidth: 1.5,
         labelFontSize: 11,
-        labelFill: '#909399',
+        labelFill: dark ? '#a6b3cd' : '#909399',
         labelBackground: true,
-        labelBackgroundFill: '#ffffff',
+        labelBackgroundFill: dark ? '#1b2542' : '#ffffff',
         labelBackgroundOpacity: 0.85,
       },
     },
@@ -593,7 +596,7 @@ function buildGraphData() {
         stroke: 'transparent',
         lineWidth: 1,
         halo: false,
-        haloStroke: STATE_STROKE,
+        haloStroke: stateStroke(),
         haloLineWidth: 3,
         badges: [],
         opacity: 1,
@@ -621,19 +624,19 @@ function buildGraphData() {
         // 当前学习：菱形形状（形状为主信号）+ 中性描边
         shape = 'diamond'
         style.size = 40
-        style.stroke = STATE_STROKE
+        style.stroke = stateStroke()
         style.lineWidth = 2
       } else if (isRecommended) {
         // 推荐学习：星形形状（形状为主信号）+ 中性描边
         shape = 'star'
         style.size = 40
-        style.stroke = STATE_STROKE
+        style.stroke = stateStroke()
         style.lineWidth = 1.5
       }
 
       // 路径高亮：中性深色粗描边 + 深色光晕（可与已掌握/当前/推荐叠加，不覆盖类型填充色）
       if (inPath) {
-        style.stroke = STATE_STROKE
+        style.stroke = stateStroke()
         style.lineWidth = 3
         style.halo = true
         style.haloLineWidth = 4
@@ -671,7 +674,7 @@ function buildGraphData() {
         style.labelFontSize = 12
         style.labelFontWeight = 600
         if (isCurrent || isRecommended) {
-          style.stroke = STATE_STROKE
+          style.stroke = stateStroke()
           style.lineWidth = 2
         }
       }
@@ -745,6 +748,17 @@ watch(
     if (layoutMode.value === 'personal' && graph) applyLayout('personal', true)
   }
 )
+
+// 深色/浅色切换：G6 的标签颜色是创建实例时的配置，重建画布才能让画布内文字一起换色
+watch(isDark, async () => {
+  if (!graph) return
+  graph.destroy()
+  graph = null
+  renderedVersion = -1
+  renderedNodeIdSet = new Set()
+  renderedEdgeIdSet = new Set()
+  await renderGraph()
+})
 
 // 结构变化（节点/边集合变化）：重新布局。
 // 同一时刻只允许一次渲染在飞：G6 的 setData / updateNodeData 都是「批」处理，
@@ -1081,7 +1095,7 @@ function centerOnSearch() {
   display: flex;
   gap: 2px;
   padding: 3px;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--bg-card);
   border: 1px solid var(--color-border);
   border-radius: 999px;
   box-shadow: var(--shadow-card);
@@ -1120,7 +1134,7 @@ function centerOnSearch() {
   align-items: stretch;
   gap: var(--space-1);
   padding: var(--space-1);
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--bg-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-card);
@@ -1157,7 +1171,7 @@ function centerOnSearch() {
   top: var(--space-3);
   left: var(--space-3);
   z-index: 10;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--bg-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-card);
@@ -1246,7 +1260,7 @@ function centerOnSearch() {
   width: 8px;
   height: 8px;
   border: 2px solid var(--color-text-primary);
-  background: #fff;
+  background: var(--bg-card);
   transform: rotate(45deg);
 }
 /* 推荐学习：星形（形状为主信号） */
@@ -1306,7 +1320,7 @@ function centerOnSearch() {
 }
 .graph-error :deep(.el-result) {
   padding: var(--space-6) var(--space-8);
-  background: #fff;
+  background: var(--bg-card);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-hover);
@@ -1340,7 +1354,7 @@ function centerOnSearch() {
 /* 空状态：居中浮层卡片（显示条件 v-if 不变，仅视觉） */
 .graph-empty :deep(.el-empty) {
   padding: var(--space-6) var(--space-8);
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--bg-card);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-hover);
@@ -1356,7 +1370,7 @@ function centerOnSearch() {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-5) var(--space-6);
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--bg-card);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-hover);
@@ -1387,5 +1401,23 @@ function centerOnSearch() {
   border-radius: 999px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   pointer-events: none;
+}
+
+/* ===== 深色主题：画布上的加载遮罩、提示浮层 ===== */
+:global(html.dark) .graph-loading {
+  background: rgba(11, 16, 32, .45);
+}
+:global(html.dark) .graph-error {
+  background: rgba(11, 16, 32, .75);
+}
+:global(html.dark) .graph-truncated {
+  color: #ffd591;
+  background: #3a2c12;
+  border-color: #6b4f1f;
+}
+:global(html.dark) .graph-trunc-notice {
+  color: #ffd591;
+  background: rgba(56, 45, 19, .96);
+  border-color: #6b4f1f;
 }
 </style>

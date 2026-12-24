@@ -14,6 +14,7 @@
     python start.py --backend-only  # 只启动后端
     python start.py --frontend-only # 只启动前端
     python start.py --no-db         # 跳过 Neo4j 检查/启动
+    python start.py --lan           # 允许手机/平板等局域网设备访问
 """
 from __future__ import annotations
 
@@ -423,6 +424,53 @@ def _port_open(host: str, port: int, timeout: float = 0.5) -> bool:
         return False
 
 
+def _lan_ip() -> str:
+    """返回本机在局域网中的 IPv4 地址；判断不出来时返回空串。"""
+    candidates: list[str] = []
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        # UDP connect 不会真正发包，只用于让系统选出默认出口网卡。
+        sock.connect(("10.255.255.255", 1))
+        candidates.append(sock.getsockname()[0])
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    try:
+        candidates.extend(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    for ip in candidates:
+        if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+            return ip
+    return ""
+
+
+def _print_lan_access(args: argparse.Namespace, backend_reuse: bool = False,
+                      frontend_reuse: bool = False) -> None:
+    """--lan 模式：打印手机/平板访问地址与常见排障提示。"""
+    ip = _lan_ip()
+    if not ip:
+        warn("--lan 已启用，但未能自动获取本机局域网 IP；"
+             "请用 ipconfig / ip addr 查看后手动访问 http://<本机IP>:5173")
+        return
+    if not args.backend_only:
+        info(f"手机 / 平板访问（需与电脑在同一 Wi-Fi 或局域网）：http://{ip}:{FRONTEND_PORT}")
+    if not args.frontend_only:
+        info(f"后端局域网地址：http://{ip}:{BACKEND_PORT}   （接口文档 /docs）")
+    info("提示：首次访问若打不开，请在 Windows 防火墙中允许 Node.js / Python 的入站连接，"
+         "或放行 5173 / 8000 端口。")
+    # 复用的服务可能是之前用普通模式（仅监听 127.0.0.1）启动的，局域网根本连不上。
+    unreachable: list[str] = []
+    if backend_reuse and not args.frontend_only and not _port_open(ip, BACKEND_PORT):
+        unreachable.append("后端")
+    if frontend_reuse and not args.backend_only and not _port_open(ip, FRONTEND_PORT):
+        unreachable.append("前端")
+    if unreachable:
+        warn(f"检测到复用的{'、'.join(unreachable)}服务通过局域网 IP 无法访问："
+             "如果它不是用 --lan 启动的，请先停止它，再重新运行 python start.py --lan。")
+
+
 def _http_ok(url: str, timeout: float = 1.0) -> bool:
     try:
         with urlopen(url, timeout=timeout) as resp:
@@ -644,6 +692,8 @@ def check_mode(py: Path | None, npm: str | None, args: argparse.Namespace,
         info(f"前端 npm：{npm}")
     info(f"后端地址：{backend_url}")
     info(f"前端地址：{frontend_url}")
+    if args.lan:
+        _print_lan_access(args, backend_reuse, frontend_reuse)
     if issues:
         info("\n检查完成：发现端口冲突，请先处理后再启动。")
         return 1
@@ -695,9 +745,10 @@ def run(args: argparse.Namespace) -> int:
                 warn("继续启动前后端；图谱/路径/问答相关功能可能降级")
 
         backend_proc = None
+        bind_host = "0.0.0.0" if args.lan else None
         if need_backend and not backend_reuse:
             cmd = [str(py), "-m", "uvicorn", "app.main:app",
-                   "--host", BACKEND_HOST, "--port", str(BACKEND_PORT)]
+                   "--host", bind_host or BACKEND_HOST, "--port", str(BACKEND_PORT)]
             if args.reload:
                 cmd.append("--reload")
             step("启动后端 FastAPI")
@@ -708,13 +759,16 @@ def run(args: argparse.Namespace) -> int:
 
         frontend_proc = None
         if need_frontend and not frontend_reuse:
-            cmd = [npm, "run", "dev", "--", "--host", FRONTEND_HOST,
+            cmd = [npm, "run", "dev", "--", "--host", bind_host or FRONTEND_HOST,
                    "--port", str(FRONTEND_PORT), "--strictPort"]
             step("启动前端 Vite")
             frontend_proc = manager.spawn("前端", cmd, FRONTEND_DIR,
                                           _child_env(frontend=True))
             _wait_http(f"http://{FRONTEND_HOST}:{FRONTEND_PORT}/", frontend_proc, "前端")
             info(f"前端就绪：http://{FRONTEND_HOST}:{FRONTEND_PORT}")
+
+        if args.lan:
+            _print_lan_access(args, backend_reuse, frontend_reuse)
 
         if need_frontend and not args.no_browser:
             webbrowser.open(f"http://{FRONTEND_HOST}:{FRONTEND_PORT}")
@@ -767,6 +821,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="跳过 Neo4j 检查与启动")
     parser.add_argument("--no-browser", action="store_true",
                         help="启动完成后不自动打开浏览器")
+    parser.add_argument("--lan", action="store_true",
+                        help="允许手机/平板等局域网设备访问（前后端绑定 0.0.0.0 并打印局域网地址）")
     parser.add_argument("--reload", action="store_true",
                         help="后端启用 uvicorn --reload（改代码自动重载）")
     parser.add_argument("--neo4j-home", metavar="DIR",

@@ -569,7 +569,7 @@ async function copyText(text) {
 }
 .view-btn:hover { color: var(--brand-500); }
 .view-btn.active {
-  background: #fff;
+  background: var(--bg-card, #fff);
   color: var(--brand-600);
   box-shadow: var(--shadow-card);
   font-weight: 600;
@@ -586,7 +586,7 @@ async function copyText(text) {
   align-items: center;
   gap: 16px;
   padding: 12px 16px;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);

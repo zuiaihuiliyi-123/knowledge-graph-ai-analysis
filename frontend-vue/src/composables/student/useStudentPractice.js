@@ -45,12 +45,17 @@ export function useStudentPractice({ courseId, documentId, ctxKey, active, graph
   const wrongLoading = ref(false)
   const myQuestionFavs = ref([])
   const myQuestionFavLoading = ref(false)
+  // 「批改结果」：我的答题记录（含待批改/已批改、教师给分与评语），时间倒序
+  const recordList = ref([])
+  const recordSummary = ref(null)
+  const recordLoading = ref(false)
 
   const actionRequest = useLatestRequest()
   const statsRequest = useLatestRequest()
   const wrongRequest = useLatestRequest()
   const favoriteListRequest = useLatestRequest()
   const optionsRequest = useLatestRequest()
+  const recordsRequest = useLatestRequest()
   const favoritePending = new Set()
 
   const currentPracticeQuestion = computed(() => practiceList.value[practiceIndex.value] || null)
@@ -302,7 +307,7 @@ export function useStudentPractice({ courseId, documentId, ctxKey, active, graph
       // 写操作已完成；只有上下文没变时才把结果挂回当前题
       if (ctxKey.value === key) {
         practiceResults[q.question_id] = data
-        if (data.pending) ElMessage.success('已提交，等待教师批改')
+        if (data.pending) ElMessage.success('已提交，等待教师批改，可在「批改结果」查看')
         else if (data.is_correct) ElMessage.success('回答正确 🎉')
         else ElMessage.warning('回答错误，看看解析再试')
         loadPracticeStats()
@@ -399,10 +404,46 @@ export function useStudentPractice({ courseId, documentId, ctxKey, active, graph
     }
   }
 
+  /**
+   * 我的答题记录 / 批改结果：主观题提交后处于待批改，教师批改后可在此看到
+   * 得分、评语与参考答案（待批改时后端不下发答案，与提交接口口径一致）。
+   */
+  async function loadRecords() {
+    const cid = String(courseId.value || '')
+    const key = ctxKey.value
+    if (!cid) {
+      recordsRequest.invalidate()
+      recordList.value = []
+      recordSummary.value = null
+      return
+    }
+    const { token, signal } = recordsRequest.beginRead()
+    recordLoading.value = true
+    try {
+      const data = await api.getAnswerRecords({
+        course_id: cid,
+        document_id: practiceScope.value === 'document' ? documentId.value : undefined,
+        limit: 500,
+      }, { signal })
+      if (!recordsRequest.isLatest(token) || ctxKey.value !== key) return
+      recordList.value = data.items || []
+      recordSummary.value = data
+    } catch (e) {
+      if (!recordsRequest.isLatest(token) || ctxKey.value !== key) return
+      recordList.value = []
+      recordSummary.value = null
+      ElMessage.warning(`答题记录加载失败：${e.message}`)
+    } finally {
+      if (recordsRequest.isLatest(token)) recordLoading.value = false
+    }
+  }
+
   /** 进入练习 Tab / 切换上下文时统一刷新（统计 + 错题本 + 收藏题目 + 知识点下拉） */
   async function loadPracticeTab() {
     ensurePracticeKpOptions()
-    await Promise.all([loadPracticeStats(), loadWrongBook(), loadMyQuestionFavorites()])
+    const loads = [loadPracticeStats(), loadWrongBook(), loadMyQuestionFavorites()]
+    if (practiceSubTab.value === 'records') loads.push(loadRecords())
+    await Promise.all(loads)
   }
 
   /** 从错题本 / 收藏题目直接重做：载入单题并切回答题子页 */
@@ -419,6 +460,7 @@ export function useStudentPractice({ courseId, documentId, ctxKey, active, graph
   watch(practiceSubTab, (sub) => {
     if (sub === 'wrong') loadWrongBook()
     else if (sub === 'fav') loadMyQuestionFavorites()
+    else if (sub === 'records') loadRecords()
   })
 
   // 学习上下文切换：清空作答/判定/题目与知识点下拉（缓存按作用域隔离，不跨文档残留）
@@ -429,6 +471,7 @@ export function useStudentPractice({ courseId, documentId, ctxKey, active, graph
     wrongRequest.invalidate()
     favoriteListRequest.invalidate()
     optionsRequest.invalidate()
+    recordsRequest.invalidate()
     practiceList.value = []
     practiceIndex.value = 0
     practiceKpId.value = ''
@@ -438,6 +481,7 @@ export function useStudentPractice({ courseId, documentId, ctxKey, active, graph
     practiceStatsLoading.value = false
     wrongLoading.value = false
     myQuestionFavLoading.value = false
+    recordLoading.value = false
     Object.keys(practiceAnswers).forEach((k) => delete practiceAnswers[k])
     Object.keys(practiceResults).forEach((k) => delete practiceResults[k])
     if (!key) {
@@ -447,6 +491,8 @@ export function useStudentPractice({ courseId, documentId, ctxKey, active, graph
       practiceStats.value = null
       wrongList.value = []
       myQuestionFavs.value = []
+      recordList.value = []
+      recordSummary.value = null
     } else if (active.value) {
       loadPracticeTab()
     }
@@ -486,6 +532,9 @@ export function useStudentPractice({ courseId, documentId, ctxKey, active, graph
     wrongLoading,
     myQuestionFavs,
     myQuestionFavLoading,
+    recordList,
+    recordSummary,
+    recordLoading,
     currentPracticeQuestion,
     formatAnswer,
     resultText,
@@ -501,6 +550,7 @@ export function useStudentPractice({ courseId, documentId, ctxKey, active, graph
     togglePracticeFavorite,
     loadWrongBook,
     loadMyQuestionFavorites,
+    loadRecords,
     loadPracticeTab,
     redoQuestion,
   }

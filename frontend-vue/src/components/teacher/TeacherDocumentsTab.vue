@@ -400,23 +400,23 @@ async function downloadRow(row) {
   margin-bottom: 12px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: #f2f6ff;
-  border: 1px solid #d8e4ff;
+  background: var(--brand-50, #f2f6ff);
+  border: 1px solid var(--brand-200, #d8e4ff);
 }
 
 .batch-count {
   font-size: 13px;
-  color: #3d4d66;
+  color: var(--text-regular, #3d4d66);
   margin-right: 4px;
 }
 
 .batch-count b {
-  color: #2f6fd0;
+  color: var(--brand-600, #2f6fd0);
 }
 
 /* v2 视觉增强 */
 .doc-table :deep(.el-table__header th) {
-  background: #f4f6fc !important;
+  background: var(--el-table-header-bg-color, #f7f9fe) !important;
   color: var(--text-secondary);
   letter-spacing: .3px;
 }
@@ -426,7 +426,7 @@ async function downloadRow(row) {
   border: 1.5px dashed var(--brand-300);
   background:
     radial-gradient(60% 80% at 50% 0, rgba(91, 141, 239, .06), transparent 70%),
-    #fbfcff;
+    var(--bg-card, #fbfcff);
   padding: 26px 20px;
   transition: border-color .2s, background .2s, box-shadow .2s;
 }

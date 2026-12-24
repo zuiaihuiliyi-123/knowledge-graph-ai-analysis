@@ -1,4 +1,5 @@
 <template>
+  <el-config-provider :locale="zhCn">
   <!-- 独立整页路由（登录 / 注册 / 邀请落地 / 文档阅读器）不套主框架，做到真正全屏 -->
   <router-view v-if="isStandalone" v-slot="{ Component }">
     <transition name="page" mode="out-in">
@@ -6,20 +7,42 @@
     </transition>
   </router-view>
 
-  <el-container v-else class="app-shell">
+  <el-container v-else class="app-shell" :class="{ 'nav-open': mobileNavOpen }">
+    <!-- 无障碍：键盘用户第一个 Tab 即可跳到主要内容，避免逐个穿过整条侧栏导航 -->
+    <a class="skip-link" href="#main-content" @click.prevent="focusMain">跳到主要内容</a>
+
+    <!-- 移动端抽屉遮罩：点击关闭；桌面端不渲染 -->
+    <div v-if="isMobile && mobileNavOpen" class="nav-scrim" aria-hidden="true" @click="closeMobileNav()" />
+
     <el-aside
-      :class="{ collapsed: store.sidebarCollapsed }"
-      :width="store.sidebarCollapsed ? '64px' : '232px'"
+      id="app-sidebar"
+      ref="sidebarRef"
+      :class="{
+        collapsed: !isMobile && store.sidebarCollapsed,
+        'is-mobile': isMobile,
+        'is-open': isMobile && mobileNavOpen,
+      }"
+      :width="asideWidth"
+      :role="isMobile ? 'dialog' : undefined"
+      :aria-modal="isMobile ? 'true' : undefined"
+      :aria-label="isMobile ? '主导航菜单' : undefined"
+      :inert="isMobile && !mobileNavOpen"
       class="app-sidebar"
+      @keydown="onSidebarKeydown"
     >
+      <!-- 移动端抽屉关闭按钮 -->
+      <button v-if="isMobile" type="button" class="sidebar-close-btn" aria-label="关闭导航菜单" @click="closeMobileNav()">
+        <el-icon><Close /></el-icon>
+      </button>
+
       <!-- 品牌区（点击回到当前角色的首页：管理员→工作台，其余→课程中心） -->
-      <div class="brand" @click="router.push(homePath)">
+      <router-link :to="homePath" class="brand" aria-label="智育数据 首页">
         <div class="brand-logo"><BrandMark :size="30" /></div>
         <div v-show="!store.sidebarCollapsed" class="brand-text">
           <div class="brand-name">智育数据</div>
           <div class="brand-sub">课程知识图谱智能系统</div>
         </div>
-      </div>
+      </router-link>
 
       <!-- 用户信息：点头像/姓名展开账号菜单（个人中心 / 退出登录），符合常见账号交互习惯 -->
       <el-dropdown
@@ -30,7 +53,7 @@
         popper-class="user-menu-popper"
         @command="onUserCommand"
       >
-        <div class="sidebar-user" :class="{ 'is-menu': store.isLoggedIn }">
+        <button type="button" class="sidebar-user" :class="{ 'is-menu': store.isLoggedIn }" :aria-label="`账号菜单：${store.displayName}`">
           <div class="user-avatar" :class="store.role">
             <img
               v-if="showAvatar"
@@ -46,7 +69,7 @@
             <div class="user-role" :class="store.role">{{ roleText }}</div>
           </div>
           <el-icon v-if="store.isLoggedIn" class="user-caret"><ArrowDown /></el-icon>
-        </div>
+        </button>
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item command="profile" :icon="User">个人中心</el-dropdown-item>
@@ -102,10 +125,12 @@
       <!-- 导航菜单 -->
       <el-menu
         :default-active="activeMenu"
-        :collapse="store.sidebarCollapsed"
+        :collapse="!isMobile && store.sidebarCollapsed"
         :collapse-transition="false"
         class="sidebar-menu"
+        aria-label="主菜单"
         router
+        @select="onMenuSelect"
       >
         <template v-for="item in menuItems" :key="item.path">
           <el-sub-menu v-if="item.children" :index="item.path">
@@ -137,9 +162,13 @@
           <span class="health-text">{{ healthText }}</span>
         </div>
         <el-button
+          v-if="!isMobile"
           text
           class="collapse-btn"
           :title="store.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-label="store.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-expanded="store.sidebarCollapsed ? 'false' : 'true'"
+          aria-controls="app-sidebar"
           @click="store.toggleSidebar()"
         >
           <el-icon>
@@ -150,9 +179,21 @@
       </div>
     </el-aside>
 
-    <el-container class="main-container">
+    <el-container class="main-container" :inert="isMobile && mobileNavOpen">
       <el-header class="app-header kg-glass" height="58px">
         <div class="header-left">
+          <button
+            v-if="isMobile"
+            ref="menuBtnRef"
+            type="button"
+            class="mobile-menu-btn"
+            aria-label="打开导航菜单"
+            aria-controls="app-sidebar"
+            :aria-expanded="mobileNavOpen ? 'true' : 'false'"
+            @click="openMobileNav"
+          >
+            <el-icon><Menu /></el-icon>
+          </button>
           <el-breadcrumb separator="/" class="app-breadcrumb">
             <el-breadcrumb-item :to="{ path: homePath }">{{ homeLabel }}</el-breadcrumb-item>
             <el-breadcrumb-item v-for="(c, i) in breadcrumbs" :key="i">{{ c }}</el-breadcrumb-item>
@@ -163,8 +204,15 @@
             <span class="greet-hi">{{ greetText }}</span>
             <b>{{ store.displayName }}</b>
           </span>
+          <ThemeToggle class="header-theme" />
           <el-dropdown trigger="click" placement="bottom-end" popper-class="user-menu-popper" @command="onUserCommand">
-            <div class="header-avatar user-avatar" :class="store.role" :title="store.displayName">
+            <button
+              type="button"
+              class="header-avatar user-avatar"
+              :class="store.role"
+              :title="store.displayName"
+              :aria-label="`账号菜单：${store.displayName}`"
+            >
               <img
                 v-if="showAvatar"
                 :src="store.avatarUrl"
@@ -173,7 +221,7 @@
                 @error="avatarFailed = true"
               />
               <template v-else>{{ avatarText }}</template>
-            </div>
+            </button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="profile" :icon="User">个人中心</el-dropdown-item>
@@ -191,7 +239,7 @@
         </div>
       </el-header>
 
-      <el-main class="app-main">
+      <el-main id="main-content" class="app-main" tabindex="-1">
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
             <component :is="Component" />
@@ -204,24 +252,112 @@
          教师端的选中态由 TeacherView 同步写入） -->
     <AIChatWidget v-if="store.isLoggedIn" />
   </el-container>
+  </el-config-provider>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
+import zhCn from 'element-plus/dist/locale/zh-cn.mjs'
 import {
   HomeFilled, DataAnalysis, Reading, User, UserFilled, EditPen, Notebook, Compass, Fold, Expand, SwitchButton, Share,
-  Picture, Lock, CircleClose, Folder, Monitor, Document, Guide, Star, Connection, ChatDotRound, ArrowDown,
+  Picture, Lock, Folder, Monitor, Document, Guide, Star, Connection, ChatDotRound, ArrowDown,
+  Menu, Close,
 } from '@element-plus/icons-vue'
+import { useMediaQuery } from './composables/useMediaQuery'
 import { useAppStore } from './stores/app'
 import { api } from './api'
-import AIChatWidget from './components/AIChatWidget.vue'
 import BrandMark from './components/BrandMark.vue'
+import ThemeToggle from './components/ThemeToggle.vue'
+import { useTheme } from './composables/useTheme'
 
 const store = useAppStore()
 const route = useRoute()
 const router = useRouter()
+const AIChatWidget = defineAsyncComponent(() => import('./components/AIChatWidget.vue'))
+useTheme()
+
+/* ============ 响应式布局：手机/窄屏使用抽屉式导航 ============ */
+// ≤900px 视为移动端：侧栏脱离文档流，改为可开合的抽屉。
+const isMobile = useMediaQuery('(max-width: 900px)')
+const mobileNavOpen = ref(false)
+const sidebarRef = ref(null)
+const menuBtnRef = ref(null)
+
+const asideWidth = computed(() => {
+  if (isMobile.value) return 'min(84vw, 288px)'
+  return store.sidebarCollapsed ? '64px' : '232px'
+})
+
+function sidebarEl() {
+  return sidebarRef.value?.$el || sidebarRef.value || null
+}
+
+function focusMain() {
+  document.getElementById('main-content')?.focus()
+}
+
+function openMobileNav() {
+  if (!isMobile.value) return
+  mobileNavOpen.value = true
+  nextTick(() => {
+    const root = sidebarEl()
+    const first = root?.querySelector('.sidebar-close-btn, .sidebar-menu a, .sidebar-menu button')
+    if (first) first.focus()
+    else root?.focus?.()
+  })
+}
+
+/**
+ * 关闭移动端抽屉。restoreFocus=true 时把焦点还给顶栏的菜单按钮，
+ * 避免关闭后焦点落在 body 上、键盘用户丢失位置。
+ */
+function closeMobileNav(restoreFocus = true) {
+  if (!mobileNavOpen.value) return
+  mobileNavOpen.value = false
+  if (restoreFocus && isMobile.value) nextTick(() => menuBtnRef.value?.focus())
+}
+
+/** 移动端选中菜单项后收起抽屉，并把焦点交给主内容（路由跳转由 el-menu 的 router 模式完成） */
+function onMenuSelect() {
+  if (!isMobile.value || !mobileNavOpen.value) return
+  closeMobileNav(false)
+  nextTick(() => document.getElementById('main-content')?.focus())
+}
+
+/** 抽屉打开时：Esc 关闭；Tab 在抽屉内循环（简易焦点陷阱） */
+function onSidebarKeydown(event) {
+  if (!isMobile.value || !mobileNavOpen.value) return
+  if (event.key === 'Escape') {
+    event.stopPropagation()
+    closeMobileNav()
+    return
+  }
+  if (event.key !== 'Tab') return
+  const root = sidebarEl()
+  if (!root) return
+  const items = Array.from(
+    root.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+  ).filter((el) => el.offsetParent !== null)
+  if (!items.length) return
+  const first = items[0]
+  const last = items[items.length - 1]
+  if (event.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+// 路由切换后自动收起抽屉（不抢焦点，让页面本身接管焦点）
+watch(() => route.fullPath, () => closeMobileNav(false))
+// 视口回到桌面尺寸时重置抽屉状态，防止残留遮罩
+watch(isMobile, (mobile) => {
+  if (!mobile) mobileNavOpen.value = false
+})
 
 // 这些路由自带整页布局，不显示侧边栏 / 顶栏 / 全局 AI 悬浮球
 const STANDALONE_ROUTES = new Set(['login', 'register', 'invite', 'reader', 'not-found'])
@@ -233,16 +369,8 @@ const teacherMenu = [
   { path: '/teacher', title: '课程管理', icon: EditPen },
   { path: '/teacher?tab=preview', title: '图谱管理', icon: Share },
   { path: '/teacher?tab=questions', title: '题库管理', icon: Notebook },
-  {
-    path: '/profile',
-    title: '个人中心',
-    icon: User,
-    children: [
-      { path: '/profile?tab=basic', title: '基本资料', icon: UserFilled },
-      { path: '/profile?tab=password', title: '密码管理', icon: Lock },
-      { path: '/profile?tab=deactivate', title: '注销账号', icon: CircleClose },
-    ],
-  },
+  { path: '/teacher?tab=grading', title: '主观题批改', icon: EditPen },
+  { path: '/profile', title: '个人中心', icon: User },
 ]
 const studentMenu = [
   { path: '/course-center', title: '课程中心', icon: HomeFilled },
@@ -262,16 +390,7 @@ const studentMenu = [
       { path: '/student?tab=practice', title: '做题练习', icon: Notebook },
     ],
   },
-  {
-    path: '/profile',
-    title: '个人中心',
-    icon: User,
-    children: [
-      { path: '/profile?tab=basic', title: '基本资料', icon: UserFilled },
-      { path: '/profile?tab=password', title: '密码管理', icon: Lock },
-      { path: '/profile?tab=deactivate', title: '注销账号', icon: CircleClose },
-    ],
-  },
+  { path: '/profile', title: '个人中心', icon: User },
 ]
 // 管理员导航：平台治理 / 用户管理 / 课程管理 / 资源管理 / 课程治理 / 系统监控 / 审计日志
 // 刻意不含「课程中心」——管理员不参与教学，其课程视图是 /admin/courses（全平台课程）
@@ -284,16 +403,7 @@ const adminMenu = [
   { path: '/admin/governance', title: '课程治理', icon: Compass },
   { path: '/admin/system', title: '系统监控', icon: Monitor },
   { path: '/admin/audit-logs', title: '审计日志', icon: Document },
-  {
-    path: '/profile',
-    title: '个人中心',
-    icon: User,
-    children: [
-      { path: '/profile?tab=basic', title: '基本资料', icon: UserFilled },
-      { path: '/profile?tab=password', title: '密码管理', icon: Lock },
-      { path: '/profile?tab=deactivate', title: '注销账号', icon: CircleClose },
-    ],
-  },
+  { path: '/profile', title: '个人中心', icon: User },
 ]
 const menuItems = computed(() => {
   if (store.role === 'admin') return adminMenu
@@ -303,6 +413,7 @@ const menuItems = computed(() => {
 const activeMenu = computed(() => {
   if (route.path === '/teacher') {
     if (route.query.tab === 'questions') return '/teacher?tab=questions'
+    if (route.query.tab === 'grading') return '/teacher?tab=grading'
     if (route.query.tab === 'preview' || route.query.tab === 'edit') return '/teacher?tab=preview'
     return '/teacher'
   }
@@ -312,10 +423,6 @@ const activeMenu = computed(() => {
       path: '/student?tab=path', favorites: '/student?tab=favorites', practice: '/student?tab=practice',
     }
     return map[route.query.tab] || '/student'
-  }
-  if (route.path === '/profile') {
-    const map = { basic: '/profile?tab=basic', password: '/profile?tab=password', deactivate: '/profile?tab=deactivate' }
-    return map[route.query.tab] || '/profile?tab=basic'
   }
   return route.path
 })
@@ -345,7 +452,7 @@ const breadcrumbs = computed(() => {
   return map[route.path] || []
 })
 function tabTitle(t) {
-  return { courses: '我的课程', documents: '课程文档', preview: '图谱管理', edit: '图谱管理', monitor: '教学监测', questions: '题库管理', members: '学生管理' }[t] || ''
+  return { courses: '我的课程', documents: '课程文档', preview: '图谱管理', edit: '图谱管理', monitor: '教学监测', questions: '题库管理', grading: '主观题批改', members: '学生管理' }[t] || ''
 }
 function studentTabTitle(t) {
   return { overview: '学习总览', documents: '课程文档', browse: '图谱浏览', qa: '智能问答', path: '学习路径推荐', favorites: '收藏夹', practice: '做题练习' }[t] || ''
@@ -397,6 +504,11 @@ function onUserCommand(command) {
 }
 
 onMounted(() => {
+  // 平板横屏（901–1200px）：用户没保存过侧栏偏好时自动收起为图标栏，给内容让出宽度。
+  // 不写 localStorage，避免覆盖用户在桌面端的折叠偏好。
+  if (!isMobile.value && window.innerWidth <= 1200 && localStorage.getItem('kg_sidebar_collapsed') === null) {
+    store.setSidebarCollapsed(true, false)
+  }
   if (store.isLoggedIn) {
     store.fetchProfile().catch(() => {})
     store.checkHealth().catch(() => {})
@@ -407,6 +519,50 @@ onMounted(() => {
 <style scoped>
 .app-shell {
   height: 100vh;
+  height: 100dvh;
+}
+
+/* 跳到主要内容：默认移出视口，键盘聚焦时出现在左上角 */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 3000;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--brand-700);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-float);
+  transition: top .15s ease;
+}
+.skip-link:focus {
+  top: 12px;
+}
+
+/* 移动端抽屉关闭按钮（选择器需压过下方的 .app-sidebar > * 定位规则） */
+.app-sidebar > .sidebar-close-btn {
+  position: absolute;
+  top: 20px;
+  right: 12px;
+  z-index: 2;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 10px;
+  background: rgba(255,255,255,.08);
+  color: #dfe6ff;
+  cursor: pointer;
+  font-size: 16px;
+}
+.sidebar-close-btn:hover {
+  background: rgba(255,255,255,.18);
+  color: #fff;
 }
 
 /* ============ 侧边栏 ============ */
@@ -443,6 +599,12 @@ onMounted(() => {
   gap: 10px;
   padding: 18px 18px 14px;
   cursor: pointer;
+  text-decoration: none;
+  border-radius: 12px;
+}
+.brand:focus-visible {
+  outline: 2px solid #8fb0ff;
+  outline-offset: -2px;
 }
 .brand-logo {
   width: 38px;
@@ -475,12 +637,16 @@ onMounted(() => {
 .sidebar-user {
   margin: 4px 12px 12px;
   padding: 10px;
+  width: calc(100% - 24px);
   display: flex;
   align-items: center;
   gap: 9px;
   border-radius: 12px;
   background: rgba(255,255,255,.05);
   border: 1px solid rgba(255,255,255,.07);
+  font-family: inherit;
+  text-align: left;
+  color: inherit;
   transition: background .2s ease, border-color .2s ease;
 }
 .sidebar-user.is-menu { cursor: pointer; }
@@ -738,6 +904,30 @@ onMounted(() => {
   top: 0;
   z-index: 10;
 }
+.header-theme {
+  height: 32px;
+}
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mobile-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text-primary);
+  font-size: 18px;
+  cursor: pointer;
+}
+.mobile-menu-btn:hover { background: var(--bg-soft); }
 .app-breadcrumb { font-size: 13px; }
 .app-breadcrumb :deep(.el-breadcrumb__inner) { color: var(--text-secondary); font-weight: 500; }
 .app-breadcrumb :deep(.el-breadcrumb__item:last-child .el-breadcrumb__inner) {
@@ -754,11 +944,28 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 .header-greet b { color: var(--text-primary); font-weight: 600; }
+
+/* 深色主题：只覆写顶栏等浅色固定值，侧栏深色导航本身保持不变 */
+:global(html.dark) .app-header {
+  background: rgba(17, 25, 46, .82);
+  border-bottom-color: var(--border-light);
+}
+:global(html.dark) .skip-link {
+  background: var(--bg-card);
+  color: var(--brand-700);
+}
+:global(html.dark) .mobile-menu-btn {
+  background: var(--bg-card);
+  border-color: var(--border-color);
+}
 .header-avatar {
   width: 34px;
   height: 34px;
   cursor: pointer;
   transition: transform .2s ease;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
 }
 .header-avatar:hover { transform: scale(1.08); }
 
@@ -776,5 +983,56 @@ onMounted(() => {
 @media (max-width: 768px) {
   .header-greet { display: none; }
   .app-main { padding: 14px; }
+}
+
+/* ===== 移动端 / 窄屏：侧栏改为可开合抽屉，主区域占满宽度 ===== */
+@media (max-width: 900px) {
+  .app-sidebar.is-mobile {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(84vw, 288px) !important;
+    max-width: 288px;
+    z-index: 2200;
+    transform: translateX(-102%);
+    visibility: hidden;
+    /* 关闭时等滑出动画结束再隐藏；打开时由 .is-open 立即切换为 visible，保证焦点能移入抽屉 */
+    transition: transform .26s cubic-bezier(.22,.8,.36,1), visibility 0s linear .26s;
+    box-shadow: 12px 0 40px rgba(6, 10, 25, .35);
+  }
+  .app-sidebar.is-mobile.is-open {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform .26s cubic-bezier(.22,.8,.36,1), visibility 0s;
+  }
+  .nav-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 2100;
+    background: rgba(9, 13, 28, .5);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+  .app-header {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .app-main {
+    padding: 12px 12px 20px;
+  }
+  .app-breadcrumb {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  /* 移动端只保留当前页标题，避免多级面包屑挤占顶栏 */
+  .app-breadcrumb :deep(.el-breadcrumb__item:not(:last-child)),
+  .app-breadcrumb :deep(.el-breadcrumb__separator) {
+    display: none;
+  }
+  .header-right {
+    gap: 6px;
+  }
 }
 </style>
