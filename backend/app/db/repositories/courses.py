@@ -1,5 +1,6 @@
 """课程 CRUD、加课码与可访问范围。"""
 
+from .. import dialect
 from ..connection import _now
 
 class CoursesMixin:
@@ -160,6 +161,10 @@ class CoursesMixin:
         """
         doc_count = self.count_documents_by_course(course_id)
         with self._connect() as conn:
+            # 与向量批量写入按同一顺序锁定文档，防止清理完成后插入迟到的向量。
+            if dialect.is_mysql():
+                conn.execute("SELECT doc_id FROM t_document WHERE course_id=? FOR UPDATE",
+                             (course_id,)).fetchall()
             conn.execute("DELETE FROM t_kp_embedding WHERE course_id = ?", (course_id,))
             # Scope C：题目向量与知识点文本缓存同样无外键，需显式清理（否则留孤儿）
             # 按 course_id **直删**（而非「题号子查询」）：题号子查询漏掉孤儿行
@@ -203,6 +208,8 @@ class CoursesMixin:
             conn.execute("DELETE FROM t_document WHERE course_id = ?", (course_id,))
             conn.execute("DELETE FROM t_course WHERE course_id = ?", (course_id,))
             conn.commit()
+        from ...services.vector_index import vector_index
+        vector_index.invalidate(course_id=course_id)
         return doc_count
 
 

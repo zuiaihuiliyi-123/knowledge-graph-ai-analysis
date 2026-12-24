@@ -89,6 +89,26 @@ class MigrationMixin:
         self._migrate_study_tasks()
         self._migrate_coursework()
         self._migrate_hub()
+        self._migrate_cross_fusion()
+
+    def _migrate_cross_fusion(self):
+        # 每对文档独立递增版本，保存每次审核，便于并发检测和追溯。
+        with self._connect() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS t_cross_fusion (
+                    course_id INTEGER NOT NULL,
+                    document_id INTEGER NOT NULL,
+                    other_id INTEGER NOT NULL,
+                    revision INTEGER NOT NULL,
+                    first_kp VARCHAR(191) NOT NULL,
+                    second_kp VARCHAR(191) NOT NULL,
+                    decision VARCHAR(12) NOT NULL,
+                    actor_id INTEGER NOT NULL,
+                    reviewed_at VARCHAR(32) NOT NULL,
+                    PRIMARY KEY(course_id, document_id, other_id, revision)
+                )
+            """)
+            conn.commit()
 
     def _migrate_hub(self):
         self._ensure_schema_tables(("t_announcement", "t_message_read"))

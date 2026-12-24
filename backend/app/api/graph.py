@@ -12,6 +12,7 @@ from ..core.sql_database import sql_db
 from ..services.fusion.cross_document import preview
 from ..services.kg_manager import KnowledgeGraphManager
 from ..schemas.graph import (
+    FusionReview,
     NodeCreate,
     NodeUpdate,
     EdgeCreate,
@@ -114,7 +115,17 @@ def get_graph(
 
 
 @router.get("/{course_id}/fusion-preview")
-def fusion_preview(course_id: str, document_id: int, other_id: int, user: dict = Depends(require_teacher)):
+def fusion_preview(course_id: str, document_id: int, other_id: int, confirmed_only: bool = False,
+                   user: dict = Depends(require_teacher)):
+    return _cross_view(course_id, document_id, other_id, user, confirmed_only)
+
+
+@router.post("/{course_id}/fusion-review")
+def fusion_review(course_id: str, body: FusionReview, user: dict = Depends(require_teacher)):
+    return _cross_view(course_id, body.document_id, body.other_id, user, True, body)
+
+
+def _cross_view(course_id, document_id, other_id, user, confirmed_only, body=None):
     cid, denied = _guard(course_id, user, manage=True)
     if denied is not None:
         return denied
@@ -126,7 +137,25 @@ def fusion_preview(course_id: str, document_id: int, other_id: int, user: dict =
             return denied
     try:
         left, right = (KnowledgeGraphManager.get_graph_v1(cid, did, limit=500) for did in (document_id, other_id))
-        return success(preview(left, right, document_id, other_id))
+        reviews = sql_db.cross_reviews(cid, document_id, other_id)
+        view = preview(left, right, document_id, other_id, reviews, confirmed_only)
+        if body is None:
+            return success(view)
+        if body.revision != view["revision"]:
+            return error(4009, "审核记录已变化，请刷新后再操作")
+        if not any(n["id"] == body.left_id for n in left["nodes"]) or not any(
+                n["id"] == body.right_id for n in right["nodes"]):
+            return error(4009, "知识点已变化或不属于所选文档，请刷新")
+        for row in view["decisions"]:
+            if row["status"] != "ACCEPT":
+                continue
+            same_left = row["left_id"] == body.left_id
+            same_right = row["right_id"] == body.right_id
+            if body.decision == "ACCEPT" and same_left != same_right:
+                return error(4009, "该知识点已有融合对象，请先撤销原配对")
+        if not sql_db.append_cross_review(cid, body, user["user_id"]):
+            return error(4009, "文档或审核记录已变化，请刷新")
+        return success({"revision": body.revision + 1})
     except Exception:
         logger.exception("跨文档融合预览失败 course_id=%s", cid)
         return error(3000, "融合预览失败，请检查图谱和知识点标识")

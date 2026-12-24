@@ -1,4 +1,4 @@
-"""同课程双文档只读融合。输入为已应用各自文档内映射的图，输出不写回。"""
+"""同课程双文档逻辑融合。教师审核仅改变联合视图，保留源图和原始标识。"""
 import re
 from collections import defaultdict
 from copy import deepcopy
@@ -35,7 +35,7 @@ def _neighbors(graph):
     return result
 
 
-def preview(left, right, left_id, right_id):
+def preview(left, right, left_id, right_id, reviews=(), confirmed_only=False):
     nodes, edges = [], []
     index = defaultdict(list)
     for graph, did in ((left, left_id), (right, right_id)):
@@ -59,6 +59,16 @@ def preview(left, right, left_id, right_id):
             counts[kid] += 1
             counts[b["id"]] += 1
 
+    sides = [{n["id"] for n in g["nodes"]} for g in (left, right)]
+    latest = {}
+    for row in reviews:
+        key = (row["first_kp"], row["second_kp"])
+        if left_id > right_id:
+            key = key[::-1]
+        if key[0] in sides[0] and key[1] in sides[1]:
+            latest[key] = row
+    pairs = list(dict.fromkeys([*pairs, *latest]))
+    locked = {kid for key, row in latest.items() if row["decision"] == "ACCEPT" for kid in key}
     mapping, decisions = {}, []
     partial = bool(left.get("truncated") or right.get("truncated"))
     for aid, bid in pairs:
@@ -68,6 +78,7 @@ def preview(left, right, left_id, right_id):
         similarity = overlap / max(1, len(x | y))
         common = len(near_a[aid] & near_b[bid])
         ca, cb = a["properties"].get("category"), b["properties"].get("category")
+        suggested = False
         if partial:
             reason = "图谱不完整"
         elif counts[aid] > 1 or counts[bid] > 1:
@@ -79,17 +90,32 @@ def preview(left, right, left_id, right_id):
         elif a["properties"].get("is_manual") or b["properties"].get("is_manual"):
             reason = "保护人工节点"
         elif overlap >= 4 and (similarity >= 0.55 or (common and similarity >= 0.3)):
-            mapping[bid] = aid
+            suggested = True
             reason = "同名" if normalize(a["label"]) == normalize(b["label"]) else "显式别名"
         else:
             reason = "上下文证据不足"
-        decisions.append({"left": a["label"], "right": b["label"], "left_id": aid, "right_id": bid,
-                          "merged": bid in mapping, "reason": reason,
+        row = latest.get((aid, bid), {})
+        status = row.get("decision", "RESET")
+        blocked = status != "ACCEPT" and (aid in locked or bid in locked)
+        if status == "ACCEPT" or (status == "RESET" and suggested and not confirmed_only and not blocked):
+            mapping[bid] = aid
+        decisions.append({"status": status, "blocked": blocked, "suggested": suggested,
+                          "reviewed_at": row.get("reviewed_at"), "actor_id": row.get("actor_id"),
+                          "left": a["label"], "right": b["label"], "left_id": aid, "right_id": bid,
+                          "reason": reason,
                           "similarity": round(similarity * 100), "common": common})
+    for r in decisions:
+        r["merged"] = mapping.get(r["right_id"]) == r["left_id"]
     folded, links = fold_graph(nodes, edges, mapping)
     for n in folded:
         for source in n["properties"].get("fused_from", []):
             if source["kp_id"] in mapping:
                 source["document_id"] = right_id
-    return {"nodes": folded, "edges": links, "decisions": decisions, "merged": len(mapping),
+
+    def choices(graph):
+        return [{"id": n["id"], "label": n["label"], "description": n.get("description") or ""}
+                for n in graph["nodes"]]
+
+    return {"revision": reviews[-1]["revision"] if reviews else 0,
+            "left_nodes": choices(left), "right_nodes": choices(right), "nodes": folded, "edges": links, "decisions": decisions, "merged": len(mapping),
             "truncated": partial, "total_nodes": left["total_nodes"] + right["total_nodes"]}

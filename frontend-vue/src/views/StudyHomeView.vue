@@ -87,11 +87,11 @@
             <div class="text">
               <strong>{{ doc.file_name }}</strong>
               <p>{{ courseName(doc) }}<template v-if="doc.position"> · {{ positionLabel(doc.position) }}</template></p>
-              <router-link v-if="doc.graph_status === 'COMPLETED'" class="link graph"
+              <router-link v-if="!store.learningDemo && doc.graph_status === 'COMPLETED'" class="link graph"
                 :to="{ name: 'student', query: { tab: 'browse', course_id: doc.course_id, document_id: doc.doc_id } }">
                 <el-icon><Share /></el-icon>知识图谱
               </router-link>
-              <router-link v-if="doc.graph_status === 'COMPLETED'" class="link graph"
+              <router-link v-if="!store.learningDemo && doc.graph_status === 'COMPLETED'" class="link graph"
                 :to="{ name: 'student', query: { tab: 'qa', course_id: doc.course_id, document_id: doc.doc_id } }">
                 <el-icon><ChatDotRound /></el-icon>问助教
               </router-link>

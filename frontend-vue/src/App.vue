@@ -201,6 +201,8 @@
       </el-header>
 
       <el-main class="app-main">
+        <el-alert v-if="store.learningDemo" type="warning" :closable="false" show-icon
+          title="独立演示版 · 可体验课程、练习与掌握度。图谱和智能问答请使用完整版。" />
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
             <component :is="Component" />
@@ -211,7 +213,7 @@
 
     <!-- 跨课工作台从资料直达对应问答，避免悬浮球遮挡和沿用上一门课。其余页面按课程上下文显示，
          教师端的选中态由 TeacherView 同步写入。 -->
-    <AIChatWidget v-if="store.isLoggedIn && !['study-home','mastery','messages'].includes(route.name) && !route.meta.teaching" />
+    <AIChatWidget v-if="!store.learningDemo && store.isLoggedIn && !['study-home','mastery','messages'].includes(route.name) && !route.meta.teaching" />
   </el-container>
 </template>
 
@@ -316,8 +318,22 @@ const adminMenu = [
 ]
 const menuItems = computed(() => {
   if (store.role === 'admin') return adminMenu
-  return store.role === 'teacher' ? teacherMenu : studentMenu
+  const menu = store.role === 'teacher' ? teacherMenu : studentMenu
+  if (!store.learningDemo) return menu
+  const available = item => !['/teacher?tab=preview', '/student?tab=browse', '/student?tab=qa', '/student?tab=path'].includes(item.path)
+  return menu.filter(available).map(item => item.children
+    ? { ...item, children: item.children.filter(available) } : item)
 })
+
+// 收藏的旧链接也应回到可用页面，避免演示版停留在隐藏的标签页。
+watch(() => [store.learningDemo, route.path, route.query.tab], ([demo, path, tab]) => {
+  if (!demo) return
+  if (path === '/student' && ['qa', 'browse', 'path'].includes(tab)) {
+    router.replace({ path, query: { ...route.query, tab: 'documents' } })
+  } else if (path === '/teacher' && ['preview', 'edit'].includes(tab)) {
+    router.replace({ path, query: { ...route.query, tab: 'courses' } })
+  }
+}, { immediate: true })
 
 const activeMenu = computed(() => {
   if (route.name === 'assignment') return '/teacher/assignments'
@@ -398,10 +414,12 @@ const greetText = computed(() => {
 
 const healthClass = computed(() => {
   if (store.healthChecking) return 'checking'
+  if (store.learningDemo && store.backendOnline) return 'limited'
   return store.backendOnline ? 'online' : 'offline'
 })
 const healthText = computed(() => {
   if (store.healthChecking) return '服务检测中…'
+  if (store.learningDemo && store.backendOnline) return '独立演示 · 功能受限'
   return store.backendOnline ? '后端服务在线' : '后端服务未连接'
 })
 
@@ -732,6 +750,7 @@ onMounted(() => {
   border-radius: 50%;
   flex-shrink: 0;
 }
+.health-dot.limited { background: #ffc266; }
 .health-dot.online { background: #3ddc97; box-shadow: 0 0 8px #3ddc97; }
 .health-dot.offline { background: #ff6b81; box-shadow: 0 0 8px #ff6b81; }
 .health-dot.checking { background: #ffc266; box-shadow: 0 0 8px #ffc266; animation: kg-spin-glow 1.4s linear infinite; }

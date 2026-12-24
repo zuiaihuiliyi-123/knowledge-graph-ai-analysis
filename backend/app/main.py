@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .core.ai_gateway import AIRequestError
 from .core.config import settings
+from .db import dialect
 from .core.usage import UsageLimitExceeded
 from .core import metrics
 from .core.database import db
@@ -299,21 +300,24 @@ async def health_check():
     单次请求会到 4 秒；前端健康检查只等 3 秒，会被误判为「服务不可用」。
     依赖状态请访问 /health/deps（readiness，允许慢）。
     """
+    if getattr(app.state, "learning_demo", False):
+        return {"status": "ok", "mode": "learning_demo"}
     return {"status": "ok"}
 
 
 @app.get("/health/deps")
-async def health_dependencies():
-    """依赖检查（readiness）：SQLite 与 Neo4j 的真实连通状态，允许较慢。
+def health_dependencies():
+    """依赖检查（readiness）：关系库与 Neo4j 的真实连通状态，允许较慢。
 
     运维/管理端使用；前端登录页不使用该接口，避免 Neo4j 故障拖慢登录页。
     """
-    deps = {"sqlite": "ok", "neo4j": "ok"}
+    backend = "mysql" if dialect.is_mysql() else "sqlite"
+    deps = {backend: "ok", "neo4j": "ok"}
     try:
         sql_db.ping()
     except Exception as exc:  # noqa: BLE001
-        _logger.warning("健康检查：SQLite 不可用：%s", exc)
-        deps["sqlite"] = "error"
+        _logger.warning("健康检查：%s 不可用：%s", backend, exc)
+        deps[backend] = "error"
     try:
         db.query("RETURN 1 AS ok")
     except Exception as exc:  # noqa: BLE001

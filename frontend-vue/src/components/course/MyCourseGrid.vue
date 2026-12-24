@@ -78,7 +78,7 @@
             </div>
             <div class="stat-divider"></div>
             <div class="stat">
-              <div class="stat-num">{{ c.node_count ?? 0 }}</div>
+              <div class="stat-num">{{ appStore.learningDemo ? '—' : (appStore.learningDemo ? '—' : (c.node_count ?? 0)) }}</div>
               <div class="stat-label">知识点</div>
             </div>
             <div class="stat-divider"></div>
@@ -229,12 +229,14 @@
 </template>
 
 <script setup>
+import { useAppStore } from '../../stores/app'
 import { ref } from 'vue'
 import { CopyDocument, Grid, List, Plus, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { formatDateTime } from '../../utils/format'
 
-const props = defineProps({
+const appStore = useAppStore()
+defineProps({
   courses: { type: Array, default: () => [] },
   // 'teacher' | 'student'
   role: { type: String, default: 'student' },

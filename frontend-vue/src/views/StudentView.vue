@@ -62,7 +62,7 @@
       </el-tab-pane>
 
       <!-- ===================== 图谱浏览 ===================== -->
-      <el-tab-pane name="browse">
+      <el-tab-pane v-if="!store.learningDemo" name="browse">
         <template #label><span class="tab-label"><el-icon><Compass /></el-icon>图谱浏览</span></template>
         <StudentBrowseTab
           ref="browseTabRef"
@@ -77,7 +77,7 @@
       </el-tab-pane>
 
       <!-- ===================== 智能问答 ===================== -->
-      <el-tab-pane name="qa">
+      <el-tab-pane v-if="!store.learningDemo" name="qa">
         <template #label><span class="tab-label"><el-icon><ChatDotRound /></el-icon>智能问答</span></template>
         <StudentQaTab
           :course-id="currentCourseId"
@@ -92,7 +92,7 @@
       </el-tab-pane>
 
       <!-- ===================== 学习路径推荐 ===================== -->
-      <el-tab-pane name="path">
+      <el-tab-pane v-if="!store.learningDemo" name="path">
         <template #label><span class="tab-label"><el-icon><Guide /></el-icon>学习路径推荐</span></template>
         <StudentPathTab
           :ctx-key="ctxKey"

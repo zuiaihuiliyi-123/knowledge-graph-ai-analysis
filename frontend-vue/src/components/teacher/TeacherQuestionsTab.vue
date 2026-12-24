@@ -178,6 +178,7 @@
           />
           <el-button :icon="Refresh" @click="refreshAll()">刷新</el-button>
           <el-button type="primary" :icon="Plus" @click="openQuestionForm(null)">新增题目</el-button>
+          <el-button type="primary" plain :icon="MagicStick" @click="draftOpen = true">AI 智能出题</el-button>
           <el-button :icon="MagicStick" @click="autoLabelVisible = true">批量自动标注</el-button>
           <el-button :icon="Upload" @click="importVisible = true">从文档导入</el-button>
           <el-button :icon="Star" @click="favoritesVisible = true">题目收藏情况</el-button>
@@ -268,6 +269,9 @@
       @submit="saveQuestion"
     />
 
+    <DraftStudio v-if="draftOpen" :key="courseId" :course-id="String(courseId)" :documents="documents"
+      :initial-doc="String(questionDocFilter || '')" @close="draftOpen = false" @saved="refreshAll()" />
+
     <!-- 批量自动标注 -->
     <AutoLabelDialog
       v-model="autoLabelVisible"
@@ -301,6 +305,7 @@ import {
 } from '@element-plus/icons-vue'
 import StudyTaskPublisher from './StudyTaskPublisher.vue'
 import TeacherCoursePicker from './TeacherCoursePicker.vue'
+import DraftStudio from './DraftStudio.vue'
 import QuestionFormDialog from './QuestionFormDialog.vue'
 import AutoLabelDialog from './AutoLabelDialog.vue'
 import QuestionImportDialog from './QuestionImportDialog.vue'
@@ -360,6 +365,7 @@ const {
 })
 
 // ---------------- 批量选择 ----------------
+const draftOpen = ref(false)
 const tableRef = ref(null)
 const selectedRows = ref([])
 

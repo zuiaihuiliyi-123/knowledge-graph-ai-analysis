@@ -182,3 +182,17 @@ test('手机画像能设定目标并进入练习', async ({ page }) => {
   await page.getByRole('button', { name: '开始练习' }).click()
   await expect(page.getByRole('dialog')).toContainText(question.stem)
 })
+
+test('独立演示版保留阅读，提示功能限制并隐藏图谱和问答', async ({ page }) => {
+  await page.route('**/health', route => route.fulfill({ json: { status: 'ok', mode: 'learning_demo' } }))
+  await page.goto(BASE)
+  await expect(page.getByText(/独立演示版 · 可体验课程/)).toBeVisible()
+  await expect(page.getByRole('link', { name: '继续阅读' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '知识图谱' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '问助教' })).toHaveCount(0)
+  await expect(page.getByText('后端服务在线')).toHaveCount(0)
+  // 新会话没有选课，学习空间按现有规则退回总览并提示选课。
+  await page.goto(BASE + '/student?tab=qa')
+  await expect(page).toHaveURL(/tab=overview/)
+  await expect(page.getByRole('tab', { name: '智能问答' })).toHaveCount(0)
+})

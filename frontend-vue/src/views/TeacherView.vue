@@ -59,7 +59,7 @@
       </el-tab-pane>
 
       <!-- ===================== Tab：图谱管理（查看 + 就地编辑） ===================== -->
-      <el-tab-pane name="preview">
+      <el-tab-pane v-if="!store.learningDemo" name="preview">
         <template #label><span class="tab-label"><el-icon><View /></el-icon>图谱管理</span></template>
         <TeacherGraphTab
           v-model:edit-mode="graphEditMode"

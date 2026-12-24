@@ -1009,7 +1009,7 @@ class QuestionService:
 
     @staticmethod
     def import_commit(user_id: int, course_id: int, document_id, items: list,
-                      activate: bool = False) -> dict:
+                      activate: bool = False, source: str = "RULE") -> dict:
         """把（教师确认/编辑过的）候选题目入库为**暂存题**（默认 is_active=0）
 
         逐题复用 validate_question_payload 校验：主观题缺参考答案、选项不足等一律拒绝并回报原因，
@@ -1033,7 +1033,7 @@ class QuestionService:
                 "SELECT stem FROM t_question WHERE course_id = ?", (course_id,))
         }
         batch_id = sql_db.create_import_batch(
-            course_id, did, (doc or {}).get("file_name") or "", source="RULE",
+            course_id, did, (doc or {}).get("file_name") or "", source=source,
             total=len(items), created_by=user_id, meta={"activate": bool(activate)},
         )
 

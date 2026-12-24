@@ -64,4 +64,4 @@ class TestTenancyMigration:
 
         db.init_tables()                     # 从旧版本升级到当前版本
 
-        assert migrate.current_revision(db) == "0006_learning_hub"
+        assert migrate.current_revision(db) == "0007_cross_fusion"

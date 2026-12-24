@@ -30,7 +30,7 @@ class AdminMixin:
             UNION ALL SELECT MAX(answered_at) FROM t_answer_record WHERE user_id = u.user_id
             UNION ALL SELECT MAX(created_at) FROM t_document WHERE uploader_id = u.user_id
             UNION ALL SELECT MAX(created_at) FROM t_course_member WHERE user_id = u.user_id
-        )) AS last_active
+        ) AS activity_times) AS last_active
     """
 
 

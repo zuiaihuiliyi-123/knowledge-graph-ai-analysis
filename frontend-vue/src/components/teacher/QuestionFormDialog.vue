@@ -1,7 +1,8 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="question ? '编辑题目' : '新增题目'"
+    :append-to-body="draftMode"
+    :title="draftMode ? '编辑草稿' : question ? '编辑题目' : '新增题目'"
     width="720px"
     :close-on-click-modal="false"
     :before-close="handleBeforeClose"
@@ -86,12 +87,12 @@
       <el-form-item label="难度">
         <el-rate v-model="form.difficulty" :max="5" />
       </el-form-item>
-      <el-form-item label="所属文档">
+      <el-form-item v-if="!draftMode" label="所属文档">
         <el-select v-model="form.document_id" placeholder="课程通用题（任意文档练习均可见）" clearable style="width: 100%">
           <el-option v-for="d in documents" :key="d.doc_id" :label="d.file_name" :value="String(d.doc_id)" />
         </el-select>
       </el-form-item>
-      <el-form-item label="关联知识点">
+      <el-form-item v-if="!draftMode" label="关联知识点">
         <div class="opt-row">
           <el-select v-model="form.kp_id" placeholder="可选：关联图谱知识点（用于推荐练题）" clearable filterable style="flex: 1">
             <el-option v-for="n in kpOptions" :key="n.id" :label="n.label" :value="n.id" />
@@ -114,7 +115,7 @@
     </el-form>
     <template #footer>
       <el-button @click="handleCancel">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="generating" @click="submit">保存</el-button>
+      <el-button type="primary" :loading="saving" :disabled="generating" @click="submit">{{ draftMode ? '更新草稿' : '保存' }}</el-button>
     </template>
   </el-dialog>
 
@@ -181,6 +182,7 @@ import { useLatestRequest } from '../../composables/useLatestRequest'
 
 const props = defineProps({
   courseId: { type: [String, Number], required: true },
+  draftMode: Boolean,
   modelValue: { type: Boolean, default: false },
   question: { type: Object, default: null },
   preset: { type: Object, default: null },

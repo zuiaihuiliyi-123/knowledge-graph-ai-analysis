@@ -21,6 +21,7 @@ import re
 import secrets
 import string
 
+from ..db import dialect
 from ..core.codes import format_teacher_invite_code
 from ..core.config import settings
 from ..core.database import db
@@ -1224,18 +1225,18 @@ class AdminService:
             "detail": f"服务运行中，版本 {settings.VERSION}",
         })
 
-        # SQLite
+        mysql = dialect.is_mysql()
+        database = {
+            "key": "mysql" if mysql else "sqlite",
+            "label": "关系库 (MySQL)" if mysql else "关系库 (SQLite)",
+        }
         try:
             sql_db._query_one("SELECT count(*) AS c FROM t_user")
-            components.append({
-                "key": "sqlite", "label": "关系库 (SQLite)", "available": True,
-                "detail": f"{settings.SQLITE_DB_PATH}",
-            })
-        except Exception as exc:
-            components.append({
-                "key": "sqlite", "label": "关系库 (SQLite)", "available": False,
-                "detail": f"连接失败：{exc}",
-            })
+            database.update(available=True, detail=settings.MYSQL_DATABASE if mysql else settings.SQLITE_DB_PATH)
+        except Exception:
+            _logger.exception("系统监控探测关系库失败")
+            database.update(available=False, detail="连接失败，请检查数据库服务及连接配置")
+        components.append(database)
 
         # Neo4j
         neo4j_ok = AdminService._neo4j_available()
