@@ -20,27 +20,7 @@
         />
       </el-tab-pane>
 
-      <!-- ===================== Tab：课程文档 ===================== -->
-      <el-tab-pane name="documents">
-        <template #label><span class="tab-label"><el-icon><FolderOpened /></el-icon>课程文档</span></template>
-        <TeacherDocumentsTab
-          :active="activeTab === 'documents'"
-          :courses="store.courses"
-          :course-id="currentCourseId"
-          :course-name="currentCourseName"
-          :course-code="currentCourseCode"
-          :documents="documents"
-          :documents-loading="documentsLoading"
-          :reload-documents="loadDocuments"
-          :refresh-documents="refreshDocuments"
-          @update:course-id="selectCourseForTab"
-          @back="backToCourses"
-          @read="readDocument"
-          @monitor="monitorDocument"
-          @create-course="openCreateCourse"
-          @go-courses="goCourses"
-        />
-      </el-tab-pane>
+      <!-- 课程文档 / 教学资源上传已合并进「教学管理 → 教学资源」；旧 tab=documents 链接重定向到 academic -->
 
       <!-- ===================== Tab：学生管理 ===================== -->
       <el-tab-pane name="members">
@@ -98,6 +78,15 @@
       </el-tab-pane>
 
       <!-- ===================== Tab：题库管理 ===================== -->
+      <!-- ===================== Tab：教学管理（并入课程管理；按单门课程班管理） ===================== -->
+      <el-tab-pane name="academic" lazy>
+        <template #label><span class="tab-label"><el-icon><School /></el-icon>教学管理</span></template>
+        <AcademicView
+          :model-value="currentCourseId"
+          @update:model-value="selectCourseForTab"
+        />
+      </el-tab-pane>
+
       <el-tab-pane name="questions">
         <template #label><span class="tab-label"><el-icon><Collection /></el-icon>题库管理</span></template>
         <TeacherQuestionsTab
@@ -161,7 +150,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  Notebook, FolderOpened, UserFilled, View, Collection, EditPen,
+  Notebook, UserFilled, View, Collection, EditPen, School,
 } from '@element-plus/icons-vue'
 import { useAppStore } from '../stores/app'
 import PageHeader from '../components/PageHeader.vue'
@@ -169,19 +158,19 @@ import CreateCourseDialog from '../components/course/CreateCourseDialog.vue'
 import CourseSettingsDialog from '../components/course/CourseSettingsDialog.vue'
 import InviteDialog from '../components/course/InviteDialog.vue'
 import TeacherCoursesTab from '../components/teacher/TeacherCoursesTab.vue'
-import TeacherDocumentsTab from '../components/teacher/TeacherDocumentsTab.vue'
 import TeacherMembersTab from '../components/teacher/TeacherMembersTab.vue'
 import TeacherGraphTab from '../components/teacher/TeacherGraphTab.vue'
 import TeacherMonitorTab from '../components/teacher/TeacherMonitorTab.vue'
 import TeacherQuestionsTab from '../components/teacher/TeacherQuestionsTab.vue'
 import TeacherGradingTab from '../components/teacher/TeacherGradingTab.vue'
+import AcademicView from './AcademicView.vue'
 import { useDocumentList } from '../composables/teacher/useDocumentList'
 
 const store = useAppStore()
 const route = useRoute()
 const router = useRouter()
 
-const TEACHER_TABS = ['courses', 'documents', 'members', 'preview', 'edit', 'monitor', 'questions', 'grading']
+const TEACHER_TABS = ['courses', 'academic', 'members', 'preview', 'edit', 'monitor', 'questions', 'grading']
 
 const activeTab = ref(TEACHER_TABS.includes(route.query.tab) ? route.query.tab : 'courses')
 
@@ -197,20 +186,14 @@ const currentCourseName = computed(() => {
   const c = currentCourse.value
   return c ? c.course_name : (currentCourseId.value ? `课程 #${currentCourseId.value}` : '')
 })
-const currentCourseCode = computed(() => currentCourse.value?.course_code || '')
 const currentDocument = computed(() =>
   documents.value.find((d) => String(d.doc_id) === String(currentDocumentId.value)) || null,
 )
 const currentDocumentName = computed(() => currentDocument.value?.file_name || '')
 
-// 文档列表是页面级共享数据：课程文档 / 图谱 / 题库 / 批改都要用
-const {
-  documents,
-  documentsLoading,
-  loadDocuments,
-  ensureDocuments,
-  refreshDocuments,
-} = useDocumentList(currentCourseId)
+// 文档列表是页面级共享数据：图谱 / 教学监测 / 题库 / 批改都要用
+// （上传与列表页在「教学管理 → 教学资源」，由 AcademicView 内嵌的 TeacherDocumentsTab 负责）
+const { documents, loadDocuments, ensureDocuments } = useDocumentList(currentCourseId)
 
 // 批改 Tab 角标（由批改页在加载汇总后回传，避免页面为了一个数字再请求一次）
 const gradingPending = ref(0)
@@ -228,13 +211,13 @@ function openCreateCourse() {
   createCourseVisible.value = true
 }
 
-/** 新建课程成功：同步列表；若当前在文档页空状态创建，则直接进入该课程的文档管理 */
+/** 新建课程成功：同步列表；若当前在教学管理页空状态创建，则直接进入该课程的教学管理 */
 function onCourseCreated(created) {
   store.fetchCourses(true).catch(() => {})
-  if (activeTab.value === 'documents' && created?.course_id != null) {
+  if (activeTab.value === 'academic' && created?.course_id != null) {
     router.replace({
       path: '/teacher',
-      query: { tab: 'documents', course_id: String(created.course_id) },
+      query: { tab: 'academic', course_id: String(created.course_id) },
     })
   }
 }
@@ -336,9 +319,14 @@ function goJoinCourse() {
   router.push({ path: '/course-center', query: { tab: 'join' } })
 }
 
+/** 进入课程：直接落到「教学管理」（教学管理已并入课程管理，课程文档上传/资源也在其中） */
 function manageDocuments(course) {
-  // 入参是课程卡片对象（不是 id）：必须取 course.course_id
-  router.push({ path: '/teacher', query: { tab: 'documents', course_id: String(course.course_id) } })
+  const id = course?.course_id ?? (typeof course === 'string' || typeof course === 'number' ? course : currentCourseId.value)
+  if (!id) {
+    ElMessage.warning('请先选择课程')
+    return
+  }
+  router.push({ path: '/teacher', query: { tab: 'academic', course_id: String(id) } })
 }
 
 function goMembers(course) {
@@ -349,9 +337,10 @@ function backToCourses() {
   goCourses()
 }
 
+/** 图谱管理/教学监测返回课程：统一回到当前课程的教学管理（课程文档已并入教学资源） */
 function backToDocuments() {
   if (currentCourseId.value) {
-    router.push({ path: '/teacher', query: { tab: 'documents', course_id: currentCourseId.value } })
+    router.push({ path: '/teacher', query: { tab: 'academic', course_id: currentCourseId.value } })
   } else {
     goCourses()
   }
@@ -399,11 +388,6 @@ function switchDocument({ courseId: cid, documentId: did }) {
 function onTabChange(name) {
   if (name === 'courses') {
     router.replace({ path: '/teacher', query: { tab: 'courses' } })
-  } else if (name === 'documents') {
-    router.replace({
-      path: '/teacher',
-      query: { tab: 'documents', course_id: currentCourseId.value || undefined },
-    })
   } else {
     router.replace({
       path: '/teacher',
@@ -437,15 +421,6 @@ function goMonitorGraph() {
   })
 }
 
-/** 在线阅读：进入独立的文档阅读器整页（from=teacher 决定返回时回到课程管理） */
-function readDocument(doc) {
-  router.push({
-    name: 'reader',
-    params: { docId: String(doc.doc_id) },
-    query: { course_id: String(doc.course_id), from: 'teacher' },
-  })
-}
-
 /** 图谱管理页「在线阅读文档」：返回时回到图谱管理 */
 function readCurrentDocument() {
   const doc = currentDocument.value
@@ -460,13 +435,6 @@ function readCurrentDocument() {
   })
 }
 
-function monitorDocument(doc) {
-  router.push({
-    path: '/teacher',
-    query: { tab: 'monitor', course_id: String(doc.course_id), document_id: String(doc.doc_id) },
-  })
-}
-
 // ===================== 路由同步 + 守卫 =====================
 // 深链 /teacher?tab=xxx&course_id=yyy&document_id=zzz：同步上下文并守卫缺失参数
 watch(
@@ -476,6 +444,17 @@ watch(
       activeTab.value = 'courses'
       currentCourseId.value = ''
       currentDocumentId.value = ''
+      return
+    }
+    // 课程文档已并入「教学管理 → 教学资源」：旧 tab=documents 链接（含阅读器返回）统一重定向
+    if (tab === 'documents') {
+      activeTab.value = 'academic'
+      currentCourseId.value = cid ? String(cid) : ''
+      currentDocumentId.value = ''
+      router.replace({
+        path: '/teacher',
+        query: { tab: 'academic', ...(cid ? { course_id: String(cid) } : {}) },
+      }).catch(() => {})
       return
     }
     // 图谱管理整合：旧链接 tab=edit 并入 preview 并直接进入编辑模式
@@ -489,7 +468,7 @@ watch(
       // 缺少课程/文档时停留在当前页，由页内级联选择器引导
       currentCourseId.value = cid ? String(cid) : ''
       currentDocumentId.value = did ? String(did) : ''
-    } else if (tab === 'documents' || tab === 'members' || tab === 'questions' || tab === 'grading') {
+    } else if (tab === 'academic' || tab === 'members' || tab === 'questions' || tab === 'grading') {
       // 这几个 Tab 只需要课程（不需要文档）
       currentCourseId.value = cid ? String(cid) : ''
       currentDocumentId.value = ''

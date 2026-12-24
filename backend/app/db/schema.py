@@ -43,8 +43,9 @@ COURSE_GOVERNANCE_STATUS = ("normal", "hidden", "archived")
 # 教学管理（教务）枚举
 # 作业类型：HOMEWORK=普通课后作业 / EXAM=考试 / QUIZ=限时测验（后两者走考试计时流程）
 TASK_KINDS = ("HOMEWORK", "EXAM", "QUIZ")
-# 作业发布范围：ALL=全体 / CLASS=按班级 / GROUP=按学生分组 / STUDENTS=指定学生
-TASK_SCOPES = ("ALL", "CLASS", "GROUP", "STUDENTS")
+# 作业发布范围：ALL=本课程全体 / GROUP=按学生分组 / STUDENTS=指定学生
+# （教师无班级管理权限，不再支持按行政班级发布）
+TASK_SCOPES = ("ALL", "GROUP", "STUDENTS")
 # 章节教学进度状态
 CHAPTER_STATUS = ("NOT_STARTED", "IN_PROGRESS", "COMPLETED")
 # 学生请假申请状态
@@ -778,7 +779,7 @@ _SCHEMA_SQL = [
         duration_min INTEGER,                            -- 考试/测验限时（分钟）
         allow_late   INTEGER NOT NULL DEFAULT 0,         -- 是否允许截止后补交
         late_due_ts  INTEGER,                            -- 补交最晚截止时间（秒；空=due_ts+7天）
-        target_scope TEXT NOT NULL DEFAULT 'ALL',        -- ALL / CLASS / GROUP / STUDENTS
+        target_scope TEXT NOT NULL DEFAULT 'ALL',        -- ALL / GROUP / STUDENTS
         target_ids   TEXT,                               -- 发布范围 id 列表（JSON 文本）
         chapter_id   INTEGER,                            -- 关联章节（可选）
         FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
@@ -914,7 +915,8 @@ _SCHEMA_SQL = [
     """,
     "CREATE INDEX IF NOT EXISTS idx_term_tenant ON t_term(tenant_id);",
 
-    # 班级：课程下的行政/教学班（一个学生在一门课内最多归属一个班级，由应用层保证）
+    # 班级：已废弃（教师端不再提供班级管理；教学管理仅按单门课程班名单/分组运作）。
+    # 表结构保留以兼容旧库与 SQLite→MySQL 迁移脚本，不再有接口读写。
     """
     CREATE TABLE IF NOT EXISTS t_class (
         class_id INTEGER PRIMARY KEY AUTOINCREMENT,

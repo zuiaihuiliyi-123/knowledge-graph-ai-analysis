@@ -24,7 +24,7 @@ class StudyTaskRequest(BaseModel):
     title: str = Field(min_length=1, max_length=80)
     due_ts: int = Field(gt=0, le=253402300799)
     question_ids: list[int] = Field(min_length=1, max_length=50)
-    # 教学管理扩展：发布范围（全体/班级/分组/指定学生）、补交策略与关联章节
+    # 教学管理扩展：发布范围（本课程全体/分组/指定学生）、补交策略与关联章节
     target_scope: str = "ALL"
     target_ids: list[int] = []
     allow_late: bool = False
