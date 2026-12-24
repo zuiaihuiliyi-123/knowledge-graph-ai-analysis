@@ -68,6 +68,7 @@ def path_to_target(request: TargetPathRequest, current_user: dict = Depends(get_
         course_id=request.course_id,
         document_id=request.document_id,
         allowed_ids=allowed_ids,
+        kp_id=request.kp_id,
     )
     return success({
         "target": request.target,
@@ -82,15 +83,15 @@ def path_to_target(request: TargetPathRequest, current_user: dict = Depends(get_
 
 @router.get("/prerequisites/{knowledge_name}")
 def get_prerequisites(knowledge_name: str, course_id: str = None, document_id: str = None,
-                            current_user: dict = Depends(get_current_user)):
+                            kp_id: str = None, current_user: dict = Depends(get_current_user)):
     """
-    获取某个知识点的所有前置知识
+    获取某个知识点的所有前置知识（可选 kp_id 精确定位跨文档同名知识点）
     """
     allowed_ids, denied = _scope_and_guard(course_id, current_user)
     if denied is not None:
         return denied
     prereqs = PathRecommender.get_prerequisites(knowledge_name, course_id, document_id,
-                                                allowed_ids=allowed_ids)
+                                                allowed_ids=allowed_ids, kp_id=kp_id)
     return success({
         "knowledge": knowledge_name,
         "prerequisites": prereqs,

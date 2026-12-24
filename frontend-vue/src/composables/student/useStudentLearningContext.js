@@ -3,8 +3,10 @@ import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '../../stores/app'
 
-const LEARNING_TABS = ['browse', 'qa', 'path', 'favorites', 'practice']
+// 原 path 标签已并入 /mastery（掌握度与路径），旧链接在路由层重定向，这里不再保留。
+const LEARNING_TABS = ['browse', 'qa', 'favorites', 'practice']
 const COURSE_ONLY_TABS = ['documents']
+const ALL_TABS = ['overview', ...COURSE_ONLY_TABS, ...LEARNING_TABS]
 
 /**
  * 学生端「课程 → 文档」统一学习上下文与路由/页签同步。
@@ -108,7 +110,7 @@ export function useStudentLearningContext() {
 
   /** 进入指定 Tab（学习 Tab 缺上下文时不猜测，回退到选择态并提示） */
   function enterTab(tab) {
-    const target = tab || 'overview'
+    const target = ALL_TABS.includes(tab) ? tab : 'overview'
     const needsCourse = COURSE_ONLY_TABS.includes(target) || LEARNING_TABS.includes(target)
     const cid = route.query.course_id || currentCourseId.value
     if (needsCourse && cid && !isMyCourse(cid)) {

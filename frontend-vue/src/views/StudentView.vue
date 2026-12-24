@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="学习空间" desc="浏览课程知识图谱，智能问答与个性化学习路径推荐" />
+    <PageHeader title="学习空间" desc="浏览课程知识图谱，智能问答、收藏与做题练习" />
 
     <!-- 统一学习上下文条：当前课程 + 当前文档，所有学习 Tab 共享 -->
     <el-card class="page-card ctx-bar">
@@ -91,30 +91,6 @@
         />
       </el-tab-pane>
 
-      <!-- ===================== 学习路径推荐 ===================== -->
-      <el-tab-pane v-if="!store.learningDemo" name="path">
-        <template #label><span class="tab-label"><el-icon><Guide /></el-icon>学习路径推荐</span></template>
-        <StudentPathTab
-          :ctx-key="ctxKey"
-          :course-id="currentCourseId"
-          :document-id="currentDocumentId"
-          :path-progress="pathProgress"
-          :path-chain="pathChain"
-          :path-data-loading="pathDataLoading"
-          :path-data-checked="pathDataChecked"
-          :current-node="currentKnowledgePoint"
-          :overview-focus-list="overviewFocusList"
-          :favorite-ids="favoriteIdsEffective"
-          :knowledge-options="knowledgeOptions"
-          :mastered-names="masteredNames"
-          @locate="locateKnowledgePoint"
-          @view-focus="onOverviewViewFocus"
-          @toggle-favorite="toggleFavoriteSafe"
-          @highlight-path="setPathHighlight"
-          @go-browse="goBrowse"
-        />
-      </el-tab-pane>
-
       <!-- ===================== 收藏夹 ===================== -->
       <el-tab-pane name="favorites">
         <template #label><span class="tab-label"><el-icon><StarFilled /></el-icon>收藏夹</span></template>
@@ -188,7 +164,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
-  ChatDotRound, Collection, Compass, DataAnalysis, Document, Guide, Reading, StarFilled,
+  ChatDotRound, Collection, Compass, DataAnalysis, Document, Reading, StarFilled,
 } from '@element-plus/icons-vue'
 import PageHeader from '../components/PageHeader.vue'
 import CourseDocumentSelector from '../components/CourseDocumentSelector.vue'
@@ -197,7 +173,6 @@ import StudentOverviewTab from '../components/student/StudentOverviewTab.vue'
 import StudentDocumentsTab from '../components/student/StudentDocumentsTab.vue'
 import StudentBrowseTab from '../components/student/StudentBrowseTab.vue'
 import StudentQaTab from '../components/student/StudentQaTab.vue'
-import StudentPathTab from '../components/student/StudentPathTab.vue'
 import StudentFavoritesTab from '../components/student/StudentFavoritesTab.vue'
 import StudentPracticeTab from '../components/student/StudentPracticeTab.vue'
 import { useStudentLearningContext } from '../composables/student/useStudentLearningContext'
@@ -222,7 +197,6 @@ const {
 const {
   graphNodes,
   pathDataLoading,
-  pathDataChecked,
   graphDataChecked,
   masteryLoading,
   masteredKpIds,
@@ -238,21 +212,15 @@ const {
   drawerPredecessors,
   drawerSuccessors,
   drawerExpanded,
-  knowledgeOptions,
-  masteredNames,
   drawerMastered,
   drawerFavorited,
   drawerLearningState,
-  currentKnowledgePoint,
   browseCurrentKpId,
   browseRecommendedKpIds,
-  pathProgress,
-  pathChain,
   overviewTotal,
   overviewPct,
   overviewCurrentNode,
   overviewRecommended,
-  overviewFocusList,
   overviewKpis,
   overviewStateList,
   toggleFavoriteSafe,
@@ -265,11 +233,6 @@ const {
 
 const browseTabRef = ref(null)
 const highlightPathNodes = ref([])
-
-/** 路径查询结果 → 图谱高亮（路径 Tab 只发事件，不直接改页面状态） */
-function setPathHighlight(names) {
-  highlightPathNodes.value = Array.isArray(names) ? names : []
-}
 
 function goBrowse() {
   activeTab.value = 'browse'
@@ -335,16 +298,15 @@ function onOverviewContinue() {
 }
 
 function onOverviewGoPath() {
-  activeTab.value = 'path'
+  // 学习路径已并入「掌握度与路径」，带上当前课程/资料上下文进入统一入口。
+  const query = {}
+  if (currentCourseId.value) query.course_id = String(currentCourseId.value)
+  if (currentDocumentId.value) query.document_id = String(currentDocumentId.value)
+  router.push({ name: 'mastery', query })
 }
 
 function onOverviewViewName(name) {
   const node = graphNodes.value.find((n) => n.label === name)
-  if (node) locateKnowledgePoint(node)
-}
-
-function onOverviewViewFocus(item) {
-  const node = graphNodes.value.find((n) => String(n.id) === String(item?.kpId))
   if (node) locateKnowledgePoint(node)
 }
 

@@ -119,8 +119,10 @@ test('学生端：7 个 Tab 正常打开，图谱可渲染，控制台无错误'
   await page.goto(`${BASE}/student?tab=qa&${q}`)
   await expect(page.getByText('AI 学习助手')).toBeVisible({ timeout: 20000 })
 
+  // 旧「学习路径推荐」链接统一收敛到 /mastery，并保留课程与资料上下文。
   await page.goto(`${BASE}/student?tab=path&${q}`)
-  await expect(page.getByText('学习路径').first()).toBeVisible({ timeout: 20000 })
+  await expect(page).toHaveURL(/\/mastery\?.*course_id=/)
+  await expect(page.getByRole('heading', { name: '掌握度与路径' })).toBeVisible({ timeout: 20000 })
 
   await page.goto(`${BASE}/student?tab=favorites&${q}`)
   await expect(page.locator('#pane-favorites')).toBeVisible({ timeout: 20000 })
