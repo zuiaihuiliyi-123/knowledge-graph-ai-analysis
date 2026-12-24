@@ -29,6 +29,21 @@
           <el-option label="启用" value="active" />
           <el-option label="已禁用" value="disabled" />
         </el-select>
+        <el-select
+          v-model="query.tenant_id"
+          placeholder="全部租户"
+          clearable
+          filterable
+          style="width: 170px"
+          @change="search"
+        >
+          <el-option
+            v-for="t in tenants"
+            :key="t.tenant_id"
+            :label="t.status === 1 ? t.name : `${t.name}（已停用）`"
+            :value="t.tenant_id"
+          />
+        </el-select>
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
         <span class="stats-text" style="margin-left: auto">共 {{ total }} 个账号</span>
@@ -65,6 +80,18 @@
             <el-tag size="small" :type="row.is_active ? 'success' : 'danger'" effect="plain">
               {{ row.is_active ? '启用' : '已禁用' }}
             </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="租户" min-width="130">
+          <template #default="{ row }">
+            <el-tag v-if="row.tenant_id === null || row.tenant_id === undefined"
+              size="small" type="info" effect="plain">平台</el-tag>
+            <template v-else>
+              <span>{{ row.tenant_name || row.tenant_code || `#${row.tenant_id}` }}</span>
+              <el-tag v-if="row.tenant_status === 0" size="small" type="danger" effect="plain" class="ml4">
+                已停用
+              </el-tag>
+            </template>
           </template>
         </el-table-column>
         <el-table-column prop="student_no" label="学号 / 工号" width="130">
@@ -133,6 +160,9 @@
             {{ detail.user.is_active ? '禁用账号' : '启用账号' }}
           </el-button>
           <el-button size="small" @click="openRole(detail.user)">修改角色</el-button>
+          <el-button size="small" :disabled="detail.user.role === 'admin'" @click="openTenant(detail.user)">
+            调整租户
+          </el-button>
           <el-button size="small" @click="openReset(detail.user)">重置密码</el-button>
           <el-button size="small" type="danger" plain @click="tryDelete(detail.user)">删除账号</el-button>
         </div>
@@ -140,6 +170,7 @@
         <el-divider content-position="left">账号信息</el-divider>
         <div class="kv-grid">
           <div class="kv"><span class="kv-k">用户名</span><span class="kv-v">{{ detail.user.username }}</span></div>
+          <div class="kv"><span class="kv-k">所属租户</span><span class="kv-v">{{ tenantLabel(detail.user) }}</span></div>
           <div class="kv"><span class="kv-k">邮箱</span><span class="kv-v">{{ detail.user.email || '—' }}</span></div>
           <div class="kv"><span class="kv-k">注册时间</span><span class="kv-v">{{ fmtTime(detail.user.created_at) }}</span></div>
           <div class="kv"><span class="kv-k">资料更新时间</span><span class="kv-v">{{ fmtTime(detail.user.updated_at) }}</span></div>
@@ -266,6 +297,48 @@
       <template #footer>
         <el-button @click="roleVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="submitRole">确认修改</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 调整租户：
+         学生可直接迁移（旧课程成员关系保留但跨租户不可见）；
+         教师若名下仍有课程，需先转移课程负责人，否则会立刻失去课程管理权。 -->
+    <el-dialog v-model="tenantVisible" title="调整租户" width="460px" align-center>
+      <p class="dlg-tip">
+        将 <b>{{ acting?.username }}</b> 的所属租户调整为：
+      </p>
+      <el-select v-model="tenantForm.tenant_id" filterable placeholder="选择租户" style="width: 100%">
+        <el-option
+          v-for="t in activeTenants"
+          :key="t.tenant_id"
+          :label="`${t.name}（${t.code}）`"
+          :value="t.tenant_id"
+        />
+      </el-select>
+      <el-alert
+        v-if="acting?.role === 'teacher'"
+        class="dlg-alert"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="教师名下若仍有课程，需先转移课程负责人后才能迁移租户。"
+      />
+      <el-alert
+        v-else
+        class="dlg-alert"
+        type="info"
+        :closable="false"
+        show-icon
+        title="迁移后该用户只能访问目标租户的课程；原租户的课程成员关系会保留但不可见。"
+      />
+      <template #footer>
+        <el-button @click="tenantVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="submitting"
+          :disabled="!tenantForm.tenant_id"
+          @click="submitTenant"
+        >确认调整</el-button>
       </template>
     </el-dialog>
 
@@ -410,7 +483,7 @@ const rows = ref([])
 const total = ref(0)
 
 const query = reactive({
-  keyword: '', role: '', status: '',
+  keyword: '', role: '', status: '', tenant_id: null,
   page: 1, page_size: 20, sort_by: 'user_id', sort_order: 'desc',
 })
 
@@ -419,6 +492,12 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
 const acting = ref(null)
+
+// 租户下拉（来自 /admin/options，与租户管理页同源）
+const tenants = ref([])
+const tenantVisible = ref(false)
+const tenantForm = reactive({ tenant_id: null })
+const activeTenants = computed(() => tenants.value.filter((t) => t.status === 1))
 
 // 各弹窗
 const editVisible = ref(false)
@@ -490,6 +569,7 @@ function reset() {
   query.keyword = ''
   query.role = ''
   query.status = ''
+  query.tenant_id = null
   query.sort_by = 'user_id'
   query.sort_order = 'desc'
   search()
@@ -599,6 +679,35 @@ async function submitRole() {
     await refreshDetail()
   } catch (e) {
     ElMessage.error(e?.message || '修改角色失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+// ---- 调整租户 ----
+const tenantLabel = (user) => (
+  user?.tenant_id === null || user?.tenant_id === undefined
+    ? '平台（跨租户管理员）'
+    : (user.tenant_name || user.tenant_code || `#${user.tenant_id}`)
+)
+
+function openTenant(user) {
+  acting.value = user
+  tenantForm.tenant_id = user.tenant_id ?? activeTenants.value[0]?.tenant_id ?? null
+  tenantVisible.value = true
+}
+
+async function submitTenant() {
+  if (!tenantForm.tenant_id) return
+  submitting.value = true
+  try {
+    await api.adminSetUserTenant(acting.value.user_id, tenantForm.tenant_id)
+    ElMessage.success('租户已调整')
+    tenantVisible.value = false
+    await load()
+    await refreshDetail()
+  } catch (e) {
+    ElMessage.error(e?.message || '调整租户失败')
   } finally {
     submitting.value = false
   }
@@ -763,7 +872,19 @@ async function tryDelete(user) {  try {
   }
 }
 
-onMounted(load)
+async function loadOptions() {
+  try {
+    const data = await api.adminOptions()
+    tenants.value = data.tenants || []
+  } catch {
+    // 租户下拉失败不阻断列表加载（筛选仍可用关键词）
+  }
+}
+
+onMounted(async () => {
+  await loadOptions()
+  await load()
+})
 </script>
 
 <style scoped>

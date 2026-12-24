@@ -15,16 +15,21 @@
 kp_id 可空（逻辑外键指向 Neo4j KnowledgePoint，用于「推荐知识点 → 直接练题」闭环）。
 """
 import json
+import logging
 
 from ..core.database import db
 from ..core.permissions import Permissions
+from ..core.tenancy import tenant_allows
 from ..core.sql_database import (
     AUTO_GRADE_TYPES, MANUAL_GRADE_TYPES, sql_db,
 )
+from ..core.usage import track_usage
 from .question_recommender import (
     QuestionRecommender, VALID_MODES as VALID_RECOMMEND_MODES,
 )
 from .vector_index import vector_index
+
+_logger = logging.getLogger(__name__)
 
 # 题型（Scope B：三型客观题自动判分 + 两型主观题教师批改）
 VALID_TYPES = ("SINGLE", "MULTI", "JUDGE", "FILL", "ESSAY")
@@ -191,6 +196,24 @@ def _public_view(question: dict, favorited: bool = False) -> dict:
         "auto_graded": q_type in AUTO_GRADE_TYPES,
         "is_favorited": bool(favorited),
     }
+
+
+def _valid_task_answer(question, answer):
+    """课后练习每题只有一次提交机会，阻止空答案或题型不匹配。"""
+    kind = question["q_type"]
+    if kind == "ESSAY":
+        return isinstance(answer, str) and 0 < len(answer.strip()) <= 4000
+    if kind == "JUDGE":
+        return answer in ("true", "false")
+    keys = {str(o["key"]) for o in _public_view(question)["options"]}
+    if kind == "FILL":
+        return (isinstance(answer, dict) and set(answer) <= keys
+                and all(isinstance(v, str) and len(v) <= 4000 for v in answer.values())
+                and any(v.strip() for v in answer.values()))
+    if kind == "MULTI":
+        return (isinstance(answer, list) and 0 < len(answer) <= len(keys)
+                and all(isinstance(v, str) and v in keys for v in answer))
+    return isinstance(answer, str) and answer in keys
 
 
 def grade(question: dict, user_answer) -> dict:
@@ -385,6 +408,10 @@ def _course_for_teacher(course_id: int, user_id: int) -> tuple:
     """课程归属校验：返回 (course, error_dict)；通过时 error_dict 为 None"""
     course = sql_db.get_course(course_id)
     if course is None:
+        return None, {"ok": False, "code": 2001, "message": f"课程不存在: course_id={course_id}"}
+    # 租户隔离：题库/批改入口在教师归属判定之前先拦跨租户
+    account = sql_db.get_user_by_id(user_id) or {}
+    if not tenant_allows(account, course):
         return None, {"ok": False, "code": 2001, "message": f"课程不存在: course_id={course_id}"}
     if course["teacher_id"] != user_id:
         member = sql_db.get_membership(course_id, user_id)
@@ -702,6 +729,8 @@ class QuestionService:
                 "hint": f"该题已有 {answered} 条学生作答记录，已停用（移出出题池）而未物理删除",
             }}
 
+        if sql_db._query_one("SELECT 1 FROM t_task_paper WHERE question_id=?", (question_id,)):
+            return {"ok": False, "code": 4009, "message": "已发布作业引用此题，请改用停用"}
         removed = sql_db.delete_question(question_id)
         return {"ok": True, "code": 0, "message": "success", "data": {
             "question_id": question_id,
@@ -932,11 +961,13 @@ class QuestionService:
             threshold = float(apply_threshold)
         except (TypeError, ValueError):
             threshold = 0.6
-        return label_questions(
-            course_id, document_id=did, question_ids=question_ids,
-            only_missing=bool(only_missing), apply=bool(apply), top_k=top_k,
-            apply_threshold=min(max(threshold, 0.0), 1.0),
-        )
+        with track_usage("question_labeling", user_id=user_id, course_id=course_id,
+                         document_id=did, source="api"):
+            return label_questions(
+                course_id, document_id=did, question_ids=question_ids,
+                only_missing=bool(only_missing), apply=bool(apply), top_k=top_k,
+                apply_threshold=min(max(threshold, 0.0), 1.0),
+            )
 
     @staticmethod
     async def import_preview(user_id: int, course_id: int, document_id, max_questions=None) -> dict:
@@ -965,7 +996,8 @@ class QuestionService:
             return {"ok": False, "code": 2005,
                     "message": "文档解析失败：该文档没有可用的原始文件（file_path 为空）"}
         try:
-            text = await DocumentParser.parse(path)
+            # parse 内部是同步文件/PDF 读取，直接 await 会阻塞事件循环
+            text = await DocumentParser.parse_threaded(path)
         except Exception as e:
             return {"ok": False, "code": 2005, "message": f"文档解析失败：{e}"}
         result = parse_text(text, max_questions=max_questions)
@@ -977,7 +1009,7 @@ class QuestionService:
 
     @staticmethod
     def import_commit(user_id: int, course_id: int, document_id, items: list,
-                      activate: bool = False) -> dict:
+                      activate: bool = False, source: str = "RULE") -> dict:
         """把（教师确认/编辑过的）候选题目入库为**暂存题**（默认 is_active=0）
 
         逐题复用 validate_question_payload 校验：主观题缺参考答案、选项不足等一律拒绝并回报原因，
@@ -1001,7 +1033,7 @@ class QuestionService:
                 "SELECT stem FROM t_question WHERE course_id = ?", (course_id,))
         }
         batch_id = sql_db.create_import_batch(
-            course_id, did, (doc or {}).get("file_name") or "", source="RULE",
+            course_id, did, (doc or {}).get("file_name") or "", source=source,
             total=len(items), created_by=user_id, meta={"activate": bool(activate)},
         )
 
@@ -1221,15 +1253,15 @@ class PracticeService:
 
     @staticmethod
     def submit(user_id: int, question_id: int, user_answer,
-               current_user: dict = None) -> dict:
+               current_user: dict = None, task_id: int | None = None) -> dict:
         """提交作答：服务端判分 → 落答题记录 → 返回正确答案与解析（答案解析仅此路径下发）。
 
         current_user 非空时按题目所属课程校验成员关系；内部调用（测试/批处理）不传时
         保持原有行为。`/submit` 是唯一下发标准答案的练习接口，路由必须传 current_user。
         """
-        question = sql_db.get_question(question_id)
+        question = sql_db.paper_question(task_id, question_id) if task_id is not None else sql_db.get_question(question_id)
         if question is None:
-            return {"ok": False, "code": 2002, "message": f"题目不存在: question_id={question_id}"}
+            return {"ok": False, "code": 2002, "message": "题目不属于该作业或不存在"}
         if current_user is not None:
             perm = Permissions.require_course_content(int(question["course_id"]), current_user)
             if not perm["ok"]:
@@ -1237,6 +1269,11 @@ class PracticeService:
         if not question["is_active"]:
             return {"ok": False, "code": 2004, "message": "该题已停用，无法作答"}
 
+        if task_id is not None:
+            if not current_user or current_user["role"] != "student":
+                return {"ok": False, "code": 4003, "message": "仅学生可提交课后练习"}
+            if not _valid_task_answer(question, user_answer):
+                return {"ok": False, "code": 4001, "message": "请按题目要求填写答案"}
         result = grade(question, user_answer)
         pending = bool(result.get("pending"))
         record_id = sql_db.add_answer_record(
@@ -1244,8 +1281,10 @@ class PracticeService:
             document_id=question.get("document_id"), question_id=question_id,
             user_answer=user_answer, is_correct=result["is_correct"],
             score=result["score"], grade_source="AUTO",
-            grade_status=result.get("grade_status", "GRADED"),
+            grade_status=result.get("grade_status", "GRADED"), task_id=task_id,
         )
+        if record_id is None:
+            return {"ok": False, "code": 4009, "message": "该题已提交或练习已结束，请刷新工作台"}
         return {"ok": True, "code": 0, "message": "success", "data": {
             "record_id": record_id,
             "question_id": question_id,
@@ -1365,8 +1404,9 @@ class PracticeService:
                 kp_names = {r["kp_id"]: r["name"] for r in recs}
                 for it in items:
                     it["kp_name"] = kp_names.get(it.get("kp_id"))
-            except Exception:
-                pass
+            except Exception as exc:
+                # 错题本的知识点名称补全失败时仍返回题目，但名称会缺失；留痕便于排查
+                _logger.warning("错题本知识点名称补全失败，已降级: %s", exc)
 
         return {"ok": True, "code": 0, "message": "success", "data": {
             "course_id": course_id,

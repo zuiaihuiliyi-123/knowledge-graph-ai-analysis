@@ -22,12 +22,12 @@ const isDev = import.meta.env.DEV
       </div>
       <div class="status-meta">
         <div class="status-title">
-          {{ store.backendOnline ? '后端服务在线' : store.healthChecked ? '服务暂时不可用' : '检查后端服务…' }}
+          {{ store.backendOnline ? (store.learningDemo ? '独立演示版' : '后端服务在线') : store.healthChecked ? '服务暂时不可用' : '检查后端服务…' }}
         </div>
         <div class="status-desc">
           {{
             store.backendOnline
-              ? '服务已连接'
+              ? (store.learningDemo ? '图谱和智能问答未启用' : '服务已连接')
               : store.healthChecked
                 ? (isDev ? '请启动后端：python -m uvicorn app.main:app --reload' : '请稍后重试或联系管理员')
                 : '正在检测服务状态…'

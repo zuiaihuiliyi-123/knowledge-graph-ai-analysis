@@ -7,6 +7,7 @@ embedding 持久化到 SQLite 的 t_kp_embedding 表；相似度用纯 Python �
 """
 from openai import OpenAI
 
+from ..core.ai_gateway import AIGateway
 from ..core.config import settings
 from ..core.database import db
 from ..core.sql_database import sql_db
@@ -25,7 +26,15 @@ class EmbeddingClient:
             self.client = OpenAI(
                 api_key=settings.EMBEDDING_API_KEY,
                 base_url=settings.EMBEDDING_API_BASE,
+                timeout=settings.EMBEDDING_TIMEOUT,
+                max_retries=0,
             )
+
+    @property
+    def ai(self):
+        return AIGateway(
+            self.client, provider="embedding", model=settings.EMBEDDING_MODEL,
+            operation="embedding")
 
     @property
     def available(self) -> bool:
@@ -41,8 +50,11 @@ class EmbeddingClient:
         vectors = []
         for i in range(0, len(texts), _EMBED_BATCH_SIZE):
             chunk = texts[i:i + _EMBED_BATCH_SIZE]
-            resp = self.client.embeddings.create(model=settings.EMBEDDING_MODEL, input=chunk)
+            resp = self.ai.embed(chunk)
             ordered = sorted(resp.data, key=lambda d: d.index)
+            if [item.index for item in ordered] != list(range(len(chunk))) or any(
+                    not item.embedding for item in ordered):
+                raise ValueError("向量服务返回数据不完整")
             vectors.extend([d.embedding for d in ordered])
         return vectors
 
@@ -144,9 +156,8 @@ class KnowledgeEmbedder:
                     for r in recs
                 ]
                 vecs = self.embedding.embed(texts)
-                for r, vec in zip(recs, vecs):
-                    sql_db.upsert_kp_embedding(course_id, document_id, r.get("kp_id"), vec,
-                                               model=settings.EMBEDDING_MODEL)
+                sql_db.save_document_vectors(course_id, document_id,
+                    zip((r["kp_id"] for r in recs), vecs, strict=True), settings.EMBEDDING_MODEL)
                 added = len(recs)
                 vector_index.invalidate(kind="kp", course_id=course_id)
 
@@ -183,7 +194,6 @@ class KnowledgeEmbedder:
         recs = self._load_kp_records(course_id, document_id)
         # 重建前先清空该文档的旧向量：kp_id 已变的过期行若留着，
         # 上面的 kp_id 集合比对会永远判定「不一致」，每次提问都重复重建
-        sql_db.delete_embeddings_by_document(course_id, document_id)
         if not recs:
             return 0
         texts = [
@@ -191,9 +201,9 @@ class KnowledgeEmbedder:
             for r in recs
         ]
         vecs = self.embedding.embed(texts)
-        for r, vec in zip(recs, vecs):
-            sql_db.upsert_kp_embedding(course_id, document_id, r.get("kp_id"), vec,
-                                       model=settings.EMBEDDING_MODEL)
+        # 上游超时或返回不完整时保留原索引。
+        sql_db.save_document_vectors(course_id, document_id,
+            zip((r["kp_id"] for r in recs), vecs, strict=True), settings.EMBEDDING_MODEL, replace=True)
         # 记下「本次索引是按哪个融合 epoch 建的」，供 ensure_index 判新鲜度。
         # 只在文档已有 scope 行时写 —— 未融合过的文档不该因为建索引而凭空多出一行。
         scope = sql_db.fusion_scope_get(course_id, document_id)

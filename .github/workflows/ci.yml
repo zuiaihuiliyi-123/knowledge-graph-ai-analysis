@@ -1,7 +1,8 @@
 name: CI
 
 # 只做"不依赖外部服务"的检查：
-# - 后端：ruff 静态检查 + `import app.main` 冒烟（不连 Neo4j / LLM）
+# - 后端：ruff 静态检查 + `import app.main` 冒烟 + pytest 单元/集成测试
+#   （测试套件用临时 SQLite，Neo4j 指向不可达地址，不连真实 LLM）
 # - 前端：eslint + vite build
 #
 # 端到端验证（backend/test_*.py、Playwright）需要真实的 SQLite + Neo4j + LLM Key，
@@ -19,8 +20,9 @@ concurrency:
 
 jobs:
   backend:
-    name: 后端静态检查与导入冒烟
+    name: 后端静态检查、导入冒烟与测试
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
@@ -46,6 +48,13 @@ jobs:
       # 不启动服务、不连接数据库：只验证所有模块能正常导入（抓循环依赖/缺依赖/语法错误）
       - name: 导入冒烟
         run: python -c "import app.main; print('backend import ok')"
+
+      # 零外部依赖测试套件：conftest 强制临时 SQLite、Neo4j 不可达、关闭自动恢复。
+      # 不使用 coverage（当前 CI 只做回归门禁，覆盖率报告留在本地按需生成）。
+      - name: 单元 / 集成测试
+        run: python -m pytest tests -q
+        env:
+          PYTHONUNBUFFERED: "1"
 
   frontend:
     name: 前端静态检查与构建

@@ -112,7 +112,7 @@ const statusClass = computed(() => {
 const statusText = computed(() => {
   if (store.healthChecking || !store.healthChecked) return '正在检测后端服务…'
   return store.backendOnline
-    ? '后端服务在线，可正常登录'
+    ? (store.learningDemo ? '独立演示版 · 图谱与智能问答未启用' : '后端服务在线，可正常登录')
     : '服务暂时不可用，请稍后重试或联系管理员'
 })
 
@@ -133,7 +133,7 @@ function safeRedirect() {
   if (typeof target === 'string' && target.startsWith('/') && !target.startsWith('//')) {
     return target
   }
-  return store.isAdmin ? '/admin' : '/course-center?tab=mine'
+  return '/'
 }
 
 async function handleLogin() {

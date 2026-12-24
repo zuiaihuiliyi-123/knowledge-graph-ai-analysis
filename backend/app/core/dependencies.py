@@ -28,6 +28,9 @@ security = HTTPBearer(auto_error=False)
 # 首次登录强制改密期间仍允许访问的端点（改密本身、注销、个人资料、邀请预览/接受）。
 # 路径按前缀匹配，覆盖 /api/v1/profile 及其子路径。
 _MUST_CHANGE_ALLOWED_PREFIXES = (
+    "/api/v1/auth/change-password",
+    "/api/v1/auth/deactivate",
+    # legacy 别名仍放行：旧前端/脚本在改密期间调用旧路径时不能被 403 卡死
     "/api/auth/change-password",
     "/api/auth/deactivate",
     "/api/v1/profile",
@@ -68,6 +71,11 @@ def get_current_user(
     if not state["is_active"]:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="该账号已被停用，请重新登录")
+    # 租户被停用等同于「组织下线」：该租户所有账号的旧 token 也立即失效。
+    # 用 `is False` 而非 `not`，兼容测试里缺少该字段的旧状态替身。
+    if state.get("tenant_active") is False:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="所属组织已停用，请重新登录")
 
     # token_version 不一致 = 改密 / 禁用 / 角色变更 / 主动登出后签发的旧 token。
     # 旧 token 没有 ver 声明时按 0 处理，保证升级前的正常登录态不被误杀。
@@ -95,6 +103,8 @@ def get_current_user(
         # 角色取库内值而非 JWT 值：降级（teacher -> student）随缓存 TTL 收敛，
         # 避免「旧 token 仍是教师」继续通过 require_teacher。
         "role": state["role"] or payload.get("role", ""),
+        # NULL = 平台管理员（跨租户）
+        "tenant_id": state.get("tenant_id"),
     }
 
 
@@ -125,4 +135,20 @@ def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
         "user_id": user_id,
         "username": db_user.get("username") or current_user.get("username", ""),
         "role": "admin",
+        # 租户归属：NULL = 平台管理员（可跨租户管理）；非 NULL 表示仅限该租户。
+        # 租户管理类端点统一用 require_platform_admin 再加一道闸。
+        "tenant_id": db_user.get("tenant_id"),
     }
+
+
+def require_platform_admin(current_user: dict = Depends(require_admin)) -> dict:
+    """要求平台管理员（tenant_id 为 NULL）。
+
+    当前所有 admin 由 `set_user_role` 提升时都会把 tenant_id 置 NULL，因此正常
+    路径下等价于 require_admin；但直接写库或未来引入「租户管理员」后，这一层
+    能防止租户级管理员跨租户管理租户/用户/课程。
+    """
+    if current_user.get("tenant_id") is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="无权限：仅平台管理员可管理租户")
+    return current_user

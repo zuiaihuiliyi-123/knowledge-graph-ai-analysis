@@ -3,7 +3,8 @@
 
 设计目标：
 - 不写死任何本机路径。Neo4j 优先用 NEO4J_HOME / PATH / 常见安装目录发现；
-  找不到或连接失败时**不阻塞**前后端启动（SQLite 会由后端自动建库）。
+  找不到或连接失败时**不阻塞**前后端启动。关系型数据库（MySQL / SQLite）
+  由后端启动时自动建库并跑 Alembic 迁移；本脚本只做只读预检。
 - Windows / macOS / Linux 共用这一份脚本；根目录 start.bat、start.sh 只是入口包装。
 - 首次运行可在缺少依赖时自动安装（--no-install 可关闭）。
 - Ctrl+C 会结束由本脚本启动的进程（不会动用户原本已开着的服务）。
@@ -13,8 +14,10 @@
     python start.py --check         # 只做环境检查，不启动、不安装
     python start.py --backend-only  # 只启动后端
     python start.py --frontend-only # 只启动前端
-    python start.py --no-db         # 跳过 Neo4j 检查/启动
+    python start.py --no-db         # 跳过 Neo4j 检查/启动（关系型数据库仍会检查）
     python start.py --lan           # 允许手机/平板等局域网设备访问
+    python start.py --public        # 对外模式：打包前端，由后端 8000 单端口提供
+                                    # （局域网访问 / 内网穿透，见 docs/外网访问指南.md）
 """
 from __future__ import annotations
 
@@ -55,7 +58,7 @@ IS_WINDOWS = os.name == "nt"
 BACKEND_IMPORTS = (
     "fastapi", "uvicorn", "neo4j", "openai", "jwt", "dotenv", "numpy",
     "pydantic", "multipart", "docx", "pdfplumber", "PyPDF2", "jieba",
-    "tiktoken", "aiofiles",
+    "tiktoken", "aiofiles", "pymysql", "sqlalchemy", "alembic",
 )
 
 _print_lock = threading.Lock()
@@ -192,12 +195,14 @@ class ProcessManager:
 # 环境检查
 # ---------------------------------------------------------------------------
 def _run(cmd: list[str], cwd: Path | None = None, timeout: int = 60,
-         capture: bool = True) -> subprocess.CompletedProcess:
+         capture: bool = True, env: dict[str, str] | None = None
+         ) -> subprocess.CompletedProcess:
+    merged_env = {**os.environ, **env} if env else None
     return subprocess.run(
         cmd, cwd=str(cwd) if cwd else None, timeout=timeout,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.STDOUT if capture else None,
-        text=True, encoding="utf-8", errors="replace",
+        text=True, encoding="utf-8", errors="replace", env=merged_env,
     )
 
 
@@ -620,6 +625,112 @@ def prepare_neo4j(py: Path | None, args: argparse.Namespace,
 
 
 # ---------------------------------------------------------------------------
+# 关系型数据库预检（MySQL / SQLite）
+# ---------------------------------------------------------------------------
+def _db_conf() -> dict[str, str]:
+    """读取关系库配置；环境变量优先于 .env，默认值与 backend/config.py 一致。"""
+    values = parse_env_file(ENV_PATH if ENV_PATH.exists() else ENV_EXAMPLE)
+
+    def get(key: str, default: str = "") -> str:
+        return (os.environ.get(key) or values.get(key) or default).strip()
+
+    return {
+        "backend": (get("DB_BACKEND", "sqlite") or "sqlite").lower(),
+        "host": get("MYSQL_HOST", "127.0.0.1"),
+        "port": get("MYSQL_PORT", "3306"),
+        "database": get("MYSQL_DATABASE", "kgqa"),
+        "sqlite_path": get("SQLITE_DB_PATH", "./data/app.db"),
+    }
+
+
+# 在 backend/ 下用后端解释器执行：凭据从 settings/.env 读，不出现在命令行。
+_MYSQL_PROBE_CODE = """
+import pymysql
+from app.core.config import settings
+try:
+    conn = pymysql.connect(
+        host=settings.MYSQL_HOST, port=settings.MYSQL_PORT,
+        user=settings.MYSQL_USER, password=settings.MYSQL_PASSWORD,
+        charset="utf8mb4", autocommit=True, connect_timeout=5,
+    )
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1")
+        cur.execute(
+            "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA "
+            "WHERE SCHEMA_NAME = %s", (settings.MYSQL_DATABASE,),
+        )
+        exists = 1 if cur.fetchone() is not None else 0
+    conn.close()
+    print("KG_DB|0|%d|" % exists)
+except Exception as exc:
+    msg = str(exc).replace("\\n", " ")[:300]
+    print("KG_DB|1|0|" + msg)
+"""
+
+
+def _mysql_probe(py: Path, conf: dict[str, str]) -> tuple[bool, bool, str]:
+    """返回 (认证是否成功, 库是否存在, 错误信息)。只读，不建库。"""
+    result = _run([str(py), "-c", _MYSQL_PROBE_CODE],
+                  cwd=BACKEND_DIR, timeout=20)
+    output = (result.stdout or "").strip()
+    line = next((ln for ln in output.splitlines() if ln.startswith("KG_DB|")), "")
+    if not line:
+        return False, False, (f"探测脚本无有效输出（退出码 {result.returncode}）："
+                              f"{output[-200:]}")
+    parts = line.split("|", 3)
+    failed = len(parts) > 1 and parts[1] == "1"
+    exists = len(parts) > 2 and parts[2] == "1"
+    error = parts[3] if len(parts) > 3 else ""
+    return (not failed), exists, error
+
+
+def prepare_mysql(py: Path | None, args: argparse.Namespace,
+                  check_only: bool) -> tuple[bool, str]:
+    """关系型数据库只读预检：TCP → 认证 → 库是否存在。
+
+    不建库、不迁移、不启动服务；建库与 Alembic 迁移由后端 lifespan 的
+    init_tables() 完成（保持“先备份再迁移”的顺序）。
+    """
+    conf = _db_conf()
+    if conf["backend"] != "mysql":
+        return True, f"使用 SQLite：{conf['sqlite_path']}（后端启动时自动建目录/建表）"
+
+    host, port = conf["host"], conf["port"]
+    try:
+        port_num = int(port)
+    except ValueError:
+        port_num = 3306
+
+    if not _port_open(host, port_num, timeout=2):
+        return False, (
+            f"MySQL 未启动或不可达（{host}:{port}）。请先手动启动数据库服务：\n"
+            "  Windows（管理员 cmd）：net start <MySQL 服务名>"
+            "（常见 MySQL80 / MySQL96 / MySQL）\n"
+            "  Linux：sudo systemctl start mysqld\n"
+            "  本脚本不会自动启动 MySQL 服务。"
+        )
+
+    if not py:
+        return True, f"MySQL 端口 {host}:{port} 已监听（Python 依赖未就绪，跳过认证探测）"
+
+    ok, exists, error = _mysql_probe(py, conf)
+    if not ok:
+        return False, (
+            f"MySQL 端口已监听，但连接/认证失败：{error}\n"
+            "  请检查 .env 的 MYSQL_USER / MYSQL_PASSWORD 及账号权限"
+        )
+
+    name = conf["database"]
+    if exists:
+        return True, f"MySQL 已就绪：{name}@{host}:{port}"
+    if check_only:
+        return True, (f"MySQL 已就绪：{name}@{host}:{port}；库 {name} 不存在"
+                      "（--check 只读，不建库）")
+    return True, (f"MySQL 已就绪：{name}@{host}:{port}；库 {name} 不存在，"
+                  "后端启动时将自动 CREATE DATABASE IF NOT EXISTS")
+
+
+# ---------------------------------------------------------------------------
 # 启动流程
 # ---------------------------------------------------------------------------
 def _check_port_or_raise(label: str, host: str, port: int, url: str) -> None:
@@ -641,6 +752,43 @@ def _wait_http(url: str, proc: subprocess.Popen, label: str, timeout: int = 120)
             return
         time.sleep(0.5)
     raise StartupError(f"{label}启动超时（{timeout}s）：{url}")
+
+
+def build_frontend(npm: str, force: bool = True) -> Path:
+    """打包前端，返回 dist 目录。force=False 且已有产物时直接复用。"""
+    dist = FRONTEND_DIR / "dist"
+    index = dist / "index.html"
+    if index.is_file() and not force:
+        info(f"复用已有前端构建产物：{dist}（如需刷新请去掉 --no-build）")
+        return dist
+    step("打包前端（npm run build）")
+    result = _run([npm, "run", "build"], cwd=FRONTEND_DIR, timeout=1800, capture=False)
+    if result.returncode != 0:
+        raise StartupError("前端打包失败（npm run build），详情见上方日志")
+    if not index.is_file():
+        raise StartupError(f"前端打包完成但未找到 {index}")
+    info(f"前端构建产物：{dist}")
+    return dist
+
+
+def print_public_access() -> None:
+    """--public 模式启动完成后打印对外访问提示（局域网 / 内网穿透）。"""
+    lan = _lan_ip()
+    info("")
+    info("== 对外访问（单端口：前端与 API 同源，只需暴露 8000）==")
+    info(f"  本机浏览器：http://{BACKEND_HOST}:{BACKEND_PORT}")
+    if lan and lan not in ("127.0.0.1", "0.0.0.0"):
+        info(f"  同一局域网：http://{lan}:{BACKEND_PORT}")
+        info(f"    Windows 防火墙需放行 TCP {BACKEND_PORT}（管理员 PowerShell：")
+        info(f"      New-NetFirewallRule -DisplayName 'KG-{BACKEND_PORT}' -Direction Inbound "
+             f"-Protocol TCP -LocalPort {BACKEND_PORT} -Action Allow）")
+    info("  公网：另开终端运行内网穿透客户端，指向 http://127.0.0.1:8000，例如：")
+    info("      cloudflared tunnel --url http://127.0.0.1:8000")
+    info("    其他方案（cpolar / natapp / frp / 云服务器）与安全检查清单见 "
+         "docs/外网访问指南.md")
+    info("")
+    warn("公网暴露前请改掉引导账号密码、确认学生注册策略，"
+         "并知悉 LLM / Embedding 费用由本机 .env 里的 Key 承担")
 
 
 def _child_env(frontend: bool = False) -> dict[str, str]:
@@ -669,7 +817,7 @@ def check_mode(py: Path | None, npm: str | None, args: argparse.Namespace,
             issues += 1
         else:
             info(f"后端端口 {BACKEND_PORT}：可用")
-    if not args.backend_only:
+    if not args.backend_only and not args.public:
         if frontend_reuse:
             info(f"前端端口 {FRONTEND_PORT}：已在运行，将复用")
         elif _port_open(FRONTEND_HOST, FRONTEND_PORT):
@@ -679,6 +827,13 @@ def check_mode(py: Path | None, npm: str | None, args: argparse.Namespace,
             info(f"前端端口 {FRONTEND_PORT}：可用")
 
     if not args.frontend_only and not backend_reuse:
+        rdb_conf = _db_conf()
+        rdb_ok, rdb_message = prepare_mysql(py, args, check_only=True)
+        info(f"关系型数据库（{rdb_conf['backend']}）："
+             f"{'可用' if rdb_ok else '不可用'} — {rdb_message}")
+        if not rdb_ok:
+            issues += 1
+
         db_ok, db_message = prepare_neo4j(py, args, manager, check_only=True)
         info(f"Neo4j：{'可用' if db_ok else '不可用'} — {db_message}")
         if not db_ok and not args.no_db:
@@ -691,8 +846,11 @@ def check_mode(py: Path | None, npm: str | None, args: argparse.Namespace,
     if npm:
         info(f"前端 npm：{npm}")
     info(f"后端地址：{backend_url}")
-    info(f"前端地址：{frontend_url}")
-    if args.lan:
+    if args.public:
+        info(f"对外模式：前端由后端单端口提供（打包后 http://127.0.0.1:{BACKEND_PORT}）")
+    else:
+        info(f"前端地址：{frontend_url}")
+    if args.lan and not args.public:
         _print_lan_access(args, backend_reuse, frontend_reuse)
     if issues:
         info("\n检查完成：发现端口冲突，请先处理后再启动。")
@@ -706,6 +864,10 @@ def run(args: argparse.Namespace) -> int:
     allow_install = not (args.no_install or check_only)
     need_backend = not args.frontend_only
     need_frontend = not args.backend_only
+    if args.public:
+        # 对外模式下不再启动 Vite 开发服务器：前端用构建产物，由后端同源托管。
+        # 与 --frontend-only 的互斥校验放在 try 内，保证以可读提示而不是堆栈退出。
+        need_frontend = False
 
     info("=" * 72)
     info("  课程知识图谱智能构建与学习系统 — 一键启动")
@@ -713,6 +875,8 @@ def run(args: argparse.Namespace) -> int:
 
     manager = ProcessManager()
     try:
+        if args.public and args.frontend_only:
+            raise StartupError("--public 与 --frontend-only 互斥：--public 由后端单端口提供前端")
         backend_occupied = need_backend and _port_open(BACKEND_HOST, BACKEND_PORT)
         frontend_occupied = need_frontend and _port_open(FRONTEND_HOST, FRONTEND_PORT)
         backend_reuse = backend_occupied and _is_our_backend()
@@ -733,26 +897,55 @@ def run(args: argparse.Namespace) -> int:
         # 已复用的服务不需要再检查/安装依赖；只有真正要启动的一端才做预检。
         py = (resolve_python(args, allow_install)
               if need_backend and not backend_reuse else None)
-        npm = resolve_npm(allow_install) if need_frontend and not frontend_reuse else None
+        npm = (resolve_npm(allow_install)
+               if (need_frontend and not frontend_reuse) or args.public else None)
+
+        dist = None
+        if args.public:
+            if check_only:
+                # 环境检查模式：不打包、不启动，端口占用只提示不阻塞
+                pass
+            elif backend_reuse:
+                raise StartupError(
+                    "检测到本项目后端已在运行，无法确认它是否托管前端页面。\n"
+                    "  请先关闭已有后端进程，再重新执行 python start.py --public"
+                )
+            else:
+                dist = build_frontend(npm, force=not args.no_build)
 
         if check_only:
             return check_mode(py, npm, args, manager, backend_reuse, frontend_reuse)
 
         if need_backend and not backend_reuse:
+            rdb_ok, rdb_message = prepare_mysql(py, args, check_only=False)
+            info(f"关系型数据库：{'可用' if rdb_ok else '不可用'} — {rdb_message}")
+            if not rdb_ok:
+                # 关系库是后端启动的硬依赖：只提示并退出，不尝试拉起 MySQL 服务
+                raise StartupError(rdb_message)
+
             db_ok, db_message = prepare_neo4j(py, args, manager, check_only=False)
             info(f"Neo4j：{'可用' if db_ok else '不可用'} — {db_message}")
             if not db_ok and not args.no_db:
                 warn("继续启动前后端；图谱/路径/问答相关功能可能降级")
 
         backend_proc = None
-        bind_host = "0.0.0.0" if args.lan else None
+        bind_host = "0.0.0.0" if (args.lan or args.public) else None
         if need_backend and not backend_reuse:
             cmd = [str(py), "-m", "uvicorn", "app.main:app",
                    "--host", bind_host or BACKEND_HOST, "--port", str(BACKEND_PORT)]
             if args.reload:
                 cmd.append("--reload")
-            step("启动后端 FastAPI")
-            backend_proc = manager.spawn("后端", cmd, BACKEND_DIR, _child_env())
+            if args.public:
+                # 内网穿透客户端从 127.0.0.1 连入，真实访客 IP 在 X-Forwarded-For 里。
+                # 只信任来自回环的转发头：LAN 直连（源 IP 不是 127.0.0.1）伪造的头会被忽略。
+                # 这样登录限流（auth.py 按 request.client.host 计）与审计日志都按真实 IP，
+                # 否则所有隧道访客共用 127.0.0.1，任何人输错 8 次就能把 admin 锁死 10 分钟。
+                cmd += ["--proxy-headers", "--forwarded-allow-ips=127.0.0.1"]
+            backend_env = _child_env()
+            if dist is not None:
+                backend_env["FRONTEND_DIST"] = str(dist)
+            step("启动后端 FastAPI" + ("（单端口托管前端）" if args.public else ""))
+            backend_proc = manager.spawn("后端", cmd, BACKEND_DIR, backend_env)
             _wait_http(f"http://{BACKEND_HOST}:{BACKEND_PORT}/health", backend_proc, "后端")
             info(f"后端就绪：http://{BACKEND_HOST}:{BACKEND_PORT}  "
                  f"（接口文档 /docs）")
@@ -767,10 +960,14 @@ def run(args: argparse.Namespace) -> int:
             _wait_http(f"http://{FRONTEND_HOST}:{FRONTEND_PORT}/", frontend_proc, "前端")
             info(f"前端就绪：http://{FRONTEND_HOST}:{FRONTEND_PORT}")
 
-        if args.lan:
+        if args.lan and not args.public:
             _print_lan_access(args, backend_reuse, frontend_reuse)
 
-        if need_frontend and not args.no_browser:
+        if args.public:
+            if not args.no_browser:
+                webbrowser.open(f"http://{BACKEND_HOST}:{BACKEND_PORT}")
+                info("已在本机浏览器打开页面")
+        elif need_frontend and not args.no_browser:
             webbrowser.open(f"http://{FRONTEND_HOST}:{FRONTEND_PORT}")
             info("已在浏览器中打开前端页面")
 
@@ -779,6 +976,8 @@ def run(args: argparse.Namespace) -> int:
             return 0
 
         info("\n启动完成。按 Ctrl+C 停止由本脚本启动的进程。")
+        if args.public:
+            print_public_access()
         if backend_reuse:
             info("[提示] 后端是复用的已有进程，Ctrl+C 不会关闭它。")
         if frontend_reuse:
@@ -818,13 +1017,18 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--no-install", action="store_true",
                         help="缺少依赖时直接报错，不自动安装")
     parser.add_argument("--no-db", action="store_true",
-                        help="跳过 Neo4j 检查与启动")
+                        help="跳过 Neo4j 检查与启动（关系型数据库仍会预检并自动初始化）")
     parser.add_argument("--no-browser", action="store_true",
                         help="启动完成后不自动打开浏览器")
     parser.add_argument("--lan", action="store_true",
                         help="允许手机/平板等局域网设备访问（前后端绑定 0.0.0.0 并打印局域网地址）")
     parser.add_argument("--reload", action="store_true",
                         help="后端启用 uvicorn --reload（改代码自动重载）")
+    parser.add_argument("--public", action="store_true",
+                        help="对外访问模式：打包前端并由后端单端口(8000)提供，"
+                             "供局域网/内网穿透使用（见 docs/外网访问指南.md）")
+    parser.add_argument("--no-build", action="store_true",
+                        help="配合 --public：复用已有 frontend-vue/dist，不重新打包")
     parser.add_argument("--neo4j-home", metavar="DIR",
                         help="Neo4j 安装目录（也可用环境变量 NEO4J_HOME）")
     parser.add_argument("--python", metavar="PYTHON",

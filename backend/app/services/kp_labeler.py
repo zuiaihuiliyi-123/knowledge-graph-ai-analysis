@@ -18,12 +18,15 @@
 
 import hashlib
 import json
+import logging
 
 from ..core.config import settings
 from ..core.database import db
 from ..core.sql_database import _blob_to_vec, sql_db
 from .embedding import EmbeddingClient, KnowledgeEmbedder
 from .vector_index import vector_index, cosine_pairs
+
+_logger = logging.getLogger(__name__)
 
 # ---------- 调参与阈值（集中在此，便于实验与参数冻结） ----------
 
@@ -284,8 +287,10 @@ def ensure_question_vectors(questions: list, course_id: int, embedder) -> int:
                     model=settings.EMBEDDING_MODEL,
                 )
                 written += 1
-            except Exception:
-                pass
+            except Exception as exc:
+                # 单条写失败会导致该题向量缺失、召回不到，属真实降级，不能静默跳过
+                _logger.warning("题目向量写入失败 question_id=%s: %s",
+                                q.get("question_id"), exc)
     if written:
         # L2 阶段 E：写完失效检索层缓存（同进程立即生效；跨进程由 VECTOR_CACHE_TTL 收敛）
         vector_index.invalidate(kind="question", course_id=course_id)

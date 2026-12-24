@@ -6,6 +6,7 @@ Phase 2 从 api/admin_fusion.py 下沉：概览、候选、审核、应用/撤�
 权限边界仍由路由的 Depends(require_admin) 兜住；本模块的每个写操作都继续调用
 AdminService.write_audit（Dry Run 不审计，与原实现一致）。
 """
+import asyncio
 import json
 
 from ...core.config import settings
@@ -115,8 +116,9 @@ class FusionAdminService:
 
         course_id, document_id = row["course_id"], row["document_id"]
         try:
-            graph = KnowledgeGraphManager.get_raw_graph_v1(
-                course_id, document_id, limit=2000)
+            # Neo4j 同步驱动查询：本方法跑在 async 端点里，必须移出事件循环
+            graph = await asyncio.to_thread(
+                KnowledgeGraphManager.get_raw_graph_v1, course_id, document_id, limit=2000)
         except Exception as e:  # noqa: BLE001
             return FusionAdminService._fail(5002, f"读取知识图谱失败（Neo4j 不可用？）: {e}")
 

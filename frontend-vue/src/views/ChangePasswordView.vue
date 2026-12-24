@@ -103,7 +103,7 @@ async function logoutForced() {
 
 /** 按角色回到首页（强制改密成功后离开改密页） */
 function goHome() {
-  router.replace(store.isAdmin ? { path: '/admin' } : { path: '/course-center', query: { tab: 'mine' } })
+  router.replace('/')
 }
 
 async function changePassword() {

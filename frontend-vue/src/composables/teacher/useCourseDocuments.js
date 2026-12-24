@@ -478,24 +478,34 @@ export function useCourseDocuments({
   }
 
   async function pollDocuments() {
-    const prev = new Map(documents.value.map((d) => [d.doc_id, `${d.parse_status}|${d.extract_status}`]))
+    // 上一轮三阶段状态快照。图谱状态（graph）必须一起记：只存 parse|extract 时，
+    // 只要批次里还有别的文档在处理、轮询继续跑，已完成的文档每轮都会被判定成
+    // 「刚从非完成变为完成」，同一篇文档就会每隔 3 秒重复弹一次绿色提示。
+    const prev = new Map(
+      documents.value.map((d) => [d.doc_id, {
+        parse: d.parse_status,
+        extract: d.extract_status,
+        graph: docGraphStatus(d),
+      }]),
+    )
     const list = await refreshDocuments()
     if (!list) return // 已被更新的请求取代
     pollFailures = 0
     recoverBatchItemsFromDocuments(list)
     markMissingBatchItemsRemoved(list)
     for (const d of list) {
-      const key = `${d.parse_status}|${d.extract_status}|${docGraphStatus(d)}`
-      const oldKey = prev.get(d.doc_id)
-      if (!oldKey || oldKey === key) continue
-      const oldGraph = oldKey.split('|')[2]
+      const old = prev.get(d.doc_id)
+      // 本轮新出现的文档没有可对比的上一状态，不提示（避免首轮刷屏）
+      if (!old) continue
       const graph = docGraphStatus(d)
-      if (graph === 'COMPLETED' && oldGraph !== 'COMPLETED') {
+      const completed = graph === 'COMPLETED'
+      const failed = d.parse_status === 'FAILED' || d.extract_status === 'FAILED' || graph === 'FAILED'
+      const wasCompleted = old.graph === 'COMPLETED'
+      const wasFailed = old.parse === 'FAILED' || old.extract === 'FAILED' || old.graph === 'FAILED'
+      // 只在状态真正发生跃迁的那一轮提示一次
+      if (completed && !wasCompleted) {
         ElMessage.success(`「${d.file_name}」知识图谱构建完成`)
-      } else if (
-        (d.parse_status === 'FAILED' || d.extract_status === 'FAILED' || graph === 'FAILED')
-        && !oldKey.includes('FAILED')
-      ) {
+      } else if (failed && !wasFailed) {
         ElMessage.error(`「${d.file_name}」处理失败：${d.error_message || '请检查文件后重试'}`)
       }
     }

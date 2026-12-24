@@ -11,7 +11,7 @@
 """
 from fastapi import APIRouter, Depends, Request
 
-from ..core.dependencies import require_admin
+from ..core.dependencies import require_admin, require_platform_admin
 from ..core.response import success, error
 from ..services.admin_service import AdminService
 from ..schemas.admin import (
@@ -21,6 +21,8 @@ from ..schemas.admin import (
     GovernanceAction,
     TransferCourse,
     InviteCodeCreate,
+    TenantCreate,
+    TenantAssign,
 )
 
 router = APIRouter(prefix="/api/v1/admin", tags=["管理员端"])
@@ -40,13 +42,20 @@ def _reply(result: dict, message: str = None) -> dict:
 
 
 @router.get("/dashboard")
-async def admin_dashboard(days: int = 14, admin: dict = Depends(require_admin)):
+def admin_dashboard(days: int = 14, admin: dict = Depends(require_admin)):
     """管理员工作台总览：平台计数、角色分布、治理概览、系统状态摘要、最近活动"""
     return _reply(AdminService.dashboard(days=days))
 
 
+@router.get("/usage")
+def admin_usage(days: int = 14, group_by: str = "operation",
+                admin: dict = Depends(require_admin)):
+    """AI token 用量：总量 + 按场景/用户/课程分组 + 最近调用（只记录，不限额）"""
+    return _reply(AdminService.usage_stats(days=days, group_by=group_by))
+
+
 @router.get("/options")
-async def admin_options(admin: dict = Depends(require_admin)):
+def admin_options(admin: dict = Depends(require_admin)):
     """筛选下拉的可选项（教师列表 + 全平台课程）。
 
     单独一个接口的原因：用户管理 / 课程管理 / 资源管理三个页面的筛选器都要它，
@@ -55,27 +64,71 @@ async def admin_options(admin: dict = Depends(require_admin)):
     return _reply(AdminService.options())
 
 
+# ---------- 租户管理 ----------
+# 仅平台管理员（tenant_id 为 NULL）可管理租户与用户/课程的租户归属。
+
+
+@router.get("/tenants")
+def list_tenants(keyword: str = None, status: int = None,
+                 page: int = 1, page_size: int = 20,
+                 admin: dict = Depends(require_platform_admin)):
+    """租户列表（关键词 / 状态筛选 / 分页 + 用户数/课程数统计）"""
+    return _reply(AdminService.list_tenants(
+        keyword=keyword, status=status, page=page, page_size=page_size))
+
+
+@router.post("/tenants")
+def create_tenant(body: TenantCreate, request: Request,
+                  admin: dict = Depends(require_platform_admin)):
+    """新建租户"""
+    return _reply(AdminService.create_tenant(admin, body.code, body.name, request))
+
+
+@router.post("/tenants/{tenant_id}/enable")
+def enable_tenant(tenant_id: int, request: Request,
+                  admin: dict = Depends(require_platform_admin)):
+    """启用租户（该租户账号恢复登录与访问）"""
+    return _reply(AdminService.set_tenant_status(admin, tenant_id, True, request))
+
+
+@router.post("/tenants/{tenant_id}/disable")
+def disable_tenant(tenant_id: int, request: Request,
+                   admin: dict = Depends(require_platform_admin)):
+    """停用租户（该租户全部账号的已登录会话在下一次请求即被拒绝）"""
+    return _reply(AdminService.set_tenant_status(admin, tenant_id, False, request))
+
+
 # ---------- 用户管理 ----------
 
 
 @router.get("/users")
-async def list_users(keyword: str = None, role: str = None, status: str = None,
+def list_users(keyword: str = None, role: str = None, status: str = None,
+                     tenant_id: int = None,
                      page: int = 1, page_size: int = 20,
                      sort_by: str = None, sort_order: str = None,
                      admin: dict = Depends(require_admin)):
-    """用户列表（搜索 / 角色筛选 / 状态筛选 / 排序 / 分页）"""
-    return _reply(AdminService.list_users(keyword, role, status, page, page_size,
-                                         sort_by, sort_order))
+    """用户列表（搜索 / 角色 / 状态 / 租户筛选 / 排序 / 分页）"""
+    return _reply(AdminService.list_users(
+        keyword=keyword, role=role, status=status, tenant_id=tenant_id,
+        page=page, page_size=page_size, sort_by=sort_by, sort_order=sort_order))
+
+
+@router.put("/users/{user_id}/tenant")
+def set_user_tenant(user_id: int, body: TenantAssign, request: Request,
+                    admin: dict = Depends(require_platform_admin)):
+    """调整用户所属租户（平台管理员不属于任何租户）"""
+    return _reply(AdminService.set_user_tenant(
+        admin, user_id, body.tenant_id, request))
 
 
 @router.get("/users/{user_id}")
-async def get_user(user_id: int, admin: dict = Depends(require_admin)):
+def get_user(user_id: int, admin: dict = Depends(require_admin)):
     """用户详情（资料 + 统计 + 所在课程 + 相关操作记录）。响应中不含密码哈希。"""
     return _reply(AdminService.get_user(user_id))
 
 
 @router.put("/users/{user_id}")
-async def update_user(user_id: int, body: UserUpdate, request: Request,
+def update_user(user_id: int, body: UserUpdate, request: Request,
                       admin: dict = Depends(require_admin)):
     """编辑用户资料（不含角色与状态）"""
     return _reply(AdminService.update_user(
@@ -83,26 +136,26 @@ async def update_user(user_id: int, body: UserUpdate, request: Request,
 
 
 @router.post("/users/{user_id}/enable")
-async def enable_user(user_id: int, request: Request, admin: dict = Depends(require_admin)):
+def enable_user(user_id: int, request: Request, admin: dict = Depends(require_admin)):
     """启用账号"""
     return _reply(AdminService.set_user_active(admin, user_id, True, request))
 
 
 @router.post("/users/{user_id}/disable")
-async def disable_user(user_id: int, request: Request, admin: dict = Depends(require_admin)):
+def disable_user(user_id: int, request: Request, admin: dict = Depends(require_admin)):
     """禁用账号（不删除其历史学习数据，仅拒绝登录）"""
     return _reply(AdminService.set_user_active(admin, user_id, False, request))
 
 
 @router.put("/users/{user_id}/role")
-async def change_role(user_id: int, body: RoleUpdate, request: Request,
+def change_role(user_id: int, body: RoleUpdate, request: Request,
                       admin: dict = Depends(require_admin)):
     """修改用户角色（student / teacher / admin）"""
     return _reply(AdminService.set_user_role(admin, user_id, body.role, request))
 
 
 @router.post("/users/{user_id}/reset-password")
-async def reset_password(user_id: int, request: Request,
+def reset_password(user_id: int, request: Request,
                          body: ResetPassword = ResetPassword(),
                          admin: dict = Depends(require_admin)):
     """重置用户密码。
@@ -114,7 +167,7 @@ async def reset_password(user_id: int, request: Request,
 
 
 @router.delete("/users/{user_id}")
-async def delete_user(user_id: int, request: Request, admin: dict = Depends(require_admin)):
+def delete_user(user_id: int, request: Request, admin: dict = Depends(require_admin)):
     """删除用户（仅限无任何关联业务数据的账号；其余情况引导使用禁用）"""
     return _reply(AdminService.delete_user(admin, user_id, request))
 
@@ -123,7 +176,7 @@ async def delete_user(user_id: int, request: Request, admin: dict = Depends(requ
 
 
 @router.get("/invite-codes")
-async def list_invite_codes(admin: dict = Depends(require_admin)):
+def list_invite_codes(admin: dict = Depends(require_admin)):
     """教师注册邀请码列表（含已使用 / 已过期 / 已作废）。
 
     已使用的码不删：它是「谁是谁邀请进来的」的唯一凭据，删了教师来源就断了。
@@ -132,7 +185,7 @@ async def list_invite_codes(admin: dict = Depends(require_admin)):
 
 
 @router.post("/invite-codes")
-async def create_invite_code(body: InviteCodeCreate, request: Request,
+def create_invite_code(body: InviteCodeCreate, request: Request,
                              admin: dict = Depends(require_admin)):
     """签发一条教师注册邀请码（单次使用；valid_days=0 表示永久）"""
     return _reply(AdminService.create_invite_code(
@@ -140,7 +193,7 @@ async def create_invite_code(body: InviteCodeCreate, request: Request,
 
 
 @router.delete("/invite-codes/{invite_id}")
-async def revoke_invite_code(invite_id: int, request: Request,
+def revoke_invite_code(invite_id: int, request: Request,
                              admin: dict = Depends(require_admin)):
     """作废未使用的邀请码（已使用的不允许作废，否则丢失使用人追溯）"""
     return _reply(AdminService.revoke_invite_code(admin, invite_id, request))
@@ -150,26 +203,38 @@ async def revoke_invite_code(invite_id: int, request: Request,
 
 
 @router.get("/courses")
-async def list_courses(keyword: str = None, teacher_id: int = None, category: str = None,
+def list_courses(keyword: str = None, teacher_id: int = None, category: str = None,
                        is_public: int = None, status: int = None,
-                       governance_status: str = None, only_without_teacher: bool = False,
+                       governance_status: str = None, tenant_id: int = None,
+                       only_without_teacher: bool = False,
                        inactive_days: int = None, page: int = 1, page_size: int = 20,
                        sort_by: str = None, sort_order: str = None,
                        admin: dict = Depends(require_admin)):
     """全平台课程列表（对比教师端的「我的课程」）"""
     return _reply(AdminService.list_courses(
-        keyword, teacher_id, category, is_public, status, governance_status,
-        only_without_teacher, inactive_days, page, page_size, sort_by, sort_order))
+        keyword=keyword, teacher_id=teacher_id, category=category,
+        is_public=is_public, status=status, governance_status=governance_status,
+        tenant_id=tenant_id, only_without_teacher=only_without_teacher,
+        inactive_days=inactive_days, page=page, page_size=page_size,
+        sort_by=sort_by, sort_order=sort_order))
+
+
+@router.put("/courses/{course_id}/tenant")
+def set_course_tenant(course_id: int, body: TenantAssign, request: Request,
+                      admin: dict = Depends(require_platform_admin)):
+    """调整课程所属租户（负责人已有租户时必须与目标租户一致）"""
+    return _reply(AdminService.set_course_tenant(
+        admin, course_id, body.tenant_id, request))
 
 
 @router.get("/courses/{course_id}")
-async def get_course(course_id: int, admin: dict = Depends(require_admin)):
+def get_course(course_id: int, admin: dict = Depends(require_admin)):
     """课程详情（只读）：概览 + 成员 + 文档 + 图谱统计"""
     return _reply(AdminService.get_course(course_id))
 
 
 @router.post("/courses/{course_id}/governance")
-async def course_governance(course_id: int, body: GovernanceAction, request: Request,
+def course_governance(course_id: int, body: GovernanceAction, request: Request,
                             admin: dict = Depends(require_admin)):
     """课程治理：下架 / 恢复 / 归档 / 取消归档 / 关闭 / 重新开放"""
     return _reply(AdminService.set_course_governance(
@@ -177,14 +242,14 @@ async def course_governance(course_id: int, body: GovernanceAction, request: Req
 
 
 @router.post("/courses/{course_id}/transfer")
-async def transfer_course(course_id: int, body: TransferCourse, request: Request,
+def transfer_course(course_id: int, body: TransferCourse, request: Request,
                           admin: dict = Depends(require_admin)):
     """转移课程负责人（原负责人保留为协作教师，不会连带失去课程访问权）"""
     return _reply(AdminService.transfer_course(admin, course_id, body.teacher_id, request))
 
 
 @router.delete("/courses/{course_id}")
-async def delete_course(course_id: int, request: Request, confirm: bool = False,
+def delete_course(course_id: int, request: Request, confirm: bool = False,
                         admin: dict = Depends(require_admin)):
     """删除课程（级联清理图谱 / 文档 / 学习记录 / 收藏 / 题库 / 本地文件）。
 
@@ -197,7 +262,7 @@ async def delete_course(course_id: int, request: Request, confirm: bool = False,
 
 
 @router.get("/governance")
-async def governance_overview(admin: dict = Depends(require_admin)):
+def governance_overview(admin: dict = Depends(require_admin)):
     """治理工作台：自动挑出需要管理员介入的课程（已下架/已归档/无负责人/负责人被禁用/长期无活动/空课程）"""
     return _reply(AdminService.governance_overview())
 
@@ -206,7 +271,7 @@ async def governance_overview(admin: dict = Depends(require_admin)):
 
 
 @router.get("/resources/documents")
-async def list_documents(keyword: str = None, course_id: int = None, file_type: str = None,
+def list_documents(keyword: str = None, course_id: int = None, file_type: str = None,
                          parse_status: str = None, extract_status: str = None,
                          uploader_id: int = None, page: int = 1, page_size: int = 20,
                          sort_by: str = None, sort_order: str = None,
@@ -218,14 +283,14 @@ async def list_documents(keyword: str = None, course_id: int = None, file_type: 
 
 
 @router.delete("/resources/documents/{doc_id}")
-async def delete_document(doc_id: int, request: Request,
+def delete_document(doc_id: int, request: Request,
                           admin: dict = Depends(require_admin)):
     """删除文档资源（与教师端同一套完整性清理：图谱 → 向量 → 学习记录 → 收藏 → 题库 → 文件 → 记录）"""
     return _reply(AdminService.delete_document(admin, doc_id, request))
 
 
 @router.get("/resources/extraction-tasks")
-async def list_extraction_tasks(course_id: int = None, status: str = None,
+def list_extraction_tasks(course_id: int = None, status: str = None,
                                 keyword: str = None, page: int = 1, page_size: int = 20,
                                 admin: dict = Depends(require_admin)):
     """知识抽取任务监控（以文档的解析/抽取状态派生，不新建异步任务表）"""
@@ -237,7 +302,7 @@ async def list_extraction_tasks(course_id: int = None, status: str = None,
 
 
 @router.get("/system")
-async def system_status(admin: dict = Depends(require_admin)):
+def system_status(admin: dict = Depends(require_admin)):
     """系统状态：各组件真实探测结果 + 运行指标 + 库表行数。
 
     探测不到的组件返回 available=false 并说明原因，不伪造「正常」。
@@ -249,7 +314,7 @@ async def system_status(admin: dict = Depends(require_admin)):
 
 
 @router.get("/audit-logs")
-async def list_audit_logs(operator_id: int = None, action: str = None,
+def list_audit_logs(operator_id: int = None, action: str = None,
                           target_type: str = None, result: str = None,
                           keyword: str = None, start_time: str = None,
                           end_time: str = None, page: int = 1, page_size: int = 20,

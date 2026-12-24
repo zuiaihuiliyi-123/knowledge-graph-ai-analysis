@@ -14,7 +14,7 @@ import {
  *   - 课程中心只保留学生的「我的课程」，教师侧只剩「发现课程 / 加入课程」；
  *   - 课程卡片上的按钮由「课程设置」改名为「设置」。
  * 因此这里把教师链路改到 /teacher 的 #pane-courses，#pane-* 断言代替已不存在的标签页。
- * 这是**测试断言过时**，不是产品功能损坏——学生链路的选择器未变，仍然原样可用。
+ * 学生登录后默认进入学习工作台，课程列表测试需显式进入「我的课程」。
  *
  * 会创建真实的课程与账号（端到端验证），最后一个用例删除自己创建的课程。
  * serial 模式：用例间共享 process.env 里传递的加课码。
@@ -48,7 +48,7 @@ test('教师：创建课程（审核制 / 直接加入）→ 卡片显示 8 位�
   const box = page.locator('.el-message-box')
   await expect(box).toBeVisible({ timeout: 20000 })
   await expect(box).toContainText(/加课码：[A-Z0-9]{8}/)
-  await box.getByRole('button', { name: '知道了' }).click()
+  await box.getByRole('button', { name: '稍后再说' }).click()
   await expect(box).toBeHidden({ timeout: 10000 })
 
   const card1 = page.locator('.course-card', { hasText: COURSE_APPROVAL })
@@ -75,7 +75,7 @@ test('教师：创建课程（审核制 / 直接加入）→ 卡片显示 8 位�
   if (await err2.count()) {
     throw new Error(`创建第二门课程失败：${await err2.first().innerText()}`)
   }
-  await box2.getByRole('button', { name: '知道了' }).click()
+  await box2.getByRole('button', { name: '稍后再说' }).click()
   await expect(box2).toBeHidden({ timeout: 10000 })
 
   const card2 = page.locator('.course-card', { hasText: COURSE_AUTO })
@@ -119,6 +119,7 @@ test('教师：学生管理 / 邀请弹窗 / 课程设置 可用', async ({ page
 
 test('学生：加课码加入（审核制→待审核；直接加入→立即通过）', async ({ page }) => {
   await registerAndLogin(page, studentName, 'student')
+  await page.goto(`${BASE}/course-center?tab=mine`)
 
   await page.getByRole('tab', { name: '加入课程' }).click()
   await page.getByPlaceholder(/请输入加课码/).fill(process.env.E2E_CODE_APPROVAL || '')
@@ -127,7 +128,7 @@ test('学生：加课码加入（审核制→待审核；直接加入→立即�
 
   // 审核制的课程此时不在「我的课程」里，而是在「申请中」
   await expect(page.locator('.course-card', { hasText: COURSE_APPROVAL })).toHaveCount(0)
-  await expect(page.getByText('申请中 / 未通过')).toBeVisible({ timeout: 10000 })
+  await expect(page.getByText('申请中 / 未通过', { exact: true })).toBeVisible({ timeout: 10000 })
   await expect(page.getByRole('cell', { name: COURSE_APPROVAL })).toBeVisible()
   await expect(page.getByRole('cell', { name: '等待教师审核' })).toBeVisible()
 
@@ -148,6 +149,7 @@ test('学生：加课码加入（审核制→待审核；直接加入→立即�
 
 test('学生：发现课程页可搜索、且已加入的课程不出现', async ({ page }) => {
   await registerAndLogin(page, studentName, 'student')
+  await page.goto(`${BASE}/course-center?tab=mine`)
   await page.getByRole('tab', { name: '发现课程' }).click()
   await expect(page.getByPlaceholder(/搜索课程名称或简介/)).toBeVisible()
 
@@ -182,6 +184,7 @@ test('教师：审核申请 → 学生成为正式成员', async ({ page }) => {
 
 test('学生：审核通过后进入课程工作区', async ({ page }) => {
   await registerAndLogin(page, studentName, 'student')
+  await page.goto(`${BASE}/course-center?tab=mine`)
 
   const card = page.locator('.course-card', { hasText: COURSE_APPROVAL })
   await expect(card).toBeVisible({ timeout: 20000 })
@@ -194,6 +197,7 @@ test('学生：审核通过后进入课程工作区', async ({ page }) => {
 
 test('学生：退出课程后不再出现在我的课程', async ({ page }) => {
   await registerAndLogin(page, studentName, 'student')
+  await page.goto(`${BASE}/course-center?tab=mine`)
   const card = page.locator('.course-card', { hasText: COURSE_AUTO })
   await expect(card).toBeVisible({ timeout: 15000 })
   await card.getByRole('button', { name: '退出课程' }).click()
@@ -208,7 +212,7 @@ test('清理：删除本轮创建的 E2E 课程', async ({ page }) => {
   const mine = await resp.json()
   let removed = 0
   for (const c of mine.data.items) {
-    if (String(c.course_name).startsWith('E2E')) {
+    if ([COURSE_APPROVAL, COURSE_AUTO].includes(c.course_name)) {
       const r = await api(page, 'delete', `/api/v1/courses/${c.course_id}?confirm=true`, token)
       if (r.ok()) removed += 1
     }

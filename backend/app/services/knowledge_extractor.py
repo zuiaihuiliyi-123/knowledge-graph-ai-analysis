@@ -8,8 +8,10 @@ import asyncio
 import hashlib
 from typing import List
 from openai import OpenAI
+from ..core.ai_gateway import AIGateway, classify_ai_error
 from ..core.config import settings
 from ..core.database import VALID_RELATION_TYPES
+from ..core.usage import UsageLimitExceeded
 from ..utils.text_processor import chunk_text_for_llm
 from . import extraction_cache
 from . import extraction_diagnostics as diagnostics
@@ -382,18 +384,20 @@ def _is_code_symbol(name: str, category: str = None) -> bool:
     """判断实体名是否为程序符号（函数调用、运算符、关键字），而非课程知识点。
 
     括号不再一律判死：数学/算法知识点本来就常带括号（如「时间复杂度 O(n)」），
-    中文名称里的括号更是正常表达（如「f(x) 的单调性」）。只有**纯 ASCII 的函数
-    调用写法**（BUILD_TREE()、equals()）才视为代码符号；`category='公式'` 与含
-    中文的名称直接跳过括号规则，避免把整类知识点误杀。
+    中文名称里的括号更是正常表达（如「f(x) 的单调性」）。只有**纯 ASCII 且标识符
+    ≥2 字符的函数调用写法**（BUILD_TREE()、equals()）才视为代码符号；`category='公式'`
+    与含中文的名称直接跳过括号规则，避免把整类知识点误杀。
     """
     if not name:
         return True
     if "(" in name or ")" in name:  # 函数调用风格：BUILD_TREE()、equals()
         is_cjk_or_formula = category == "公式" or bool(re.search(r"[一-鿿]", name))
+        # 标识符至少 2 个字符：单字母带括号（O(n)、f(x)）是数学/算法记号的常见写法，
+        # 此前正则允许单字母，会把它们误判为代码符号丢弃（缺陷 D2）。
         if not is_cjk_or_formula and re.fullmatch(
-                r"[A-Za-z_][A-Za-z0-9_]*\s*\([^)]*\)", name.strip()):
+                r"[A-Za-z_][A-Za-z0-9_]+\s*\([^)]*\)", name.strip()):
             return True
-        # 其余带括号名称（O(n)、中文函数说明等）继续走下面的运算符/关键字判定
+        # 其余带括号名称（O(n)、f(x)、中文函数说明等）继续走下面的运算符/关键字判定
     if re.fullmatch(r"[=+\-*/%<>!&|^~]+", name):  # 纯运算符：== 等
         return True
     compact = name.replace(" ", "")
@@ -464,27 +468,11 @@ def _error_result(error_type: str, message: str, retryable: bool) -> dict:
 
 
 def _classify_extraction_error(exc: Exception) -> tuple:
-    """把外部调用异常归类为 `(error_type, 中文消息, 是否可重试)`。
-
-    不依赖具体供应商的异常类名：优先看 HTTP 状态码，再退到类名/错误文本，
-    这样换 OpenAI 兼容供应商时仍能正确区分「限流可重试」与「鉴权失败不可重试」。
-    """
-    name = type(exc).__name__
-    text = str(exc)
-    lower = text.lower()
-    status = getattr(exc, "status_code", None)
-
-    if status in (401, 403) or "authentication" in lower or "invalid api key" in lower:
-        return "auth", f"鉴权失败: {text}", False
-    if status == 429 or "rate limit" in lower:
-        return "rate_limit", f"触发限流: {text}", True
-    if "timeout" in name.lower() or "timed out" in lower or "timeout" in lower:
-        return "timeout", f"请求超时: {text}", True
-    if "connection" in name.lower() or "connection" in lower:
-        return "network", f"网络连接失败: {text}", True
-    if status == 400:
-        return "bad_request", f"请求被拒绝: {text}", False
-    return "api_error", f"接口调用失败: {text}", True
+    """沿用抽取结果的旧返回结构，分类逻辑收口到 AI 网关。"""
+    if isinstance(exc, UsageLimitExceeded):
+        return "quota_exceeded", str(exc), False
+    error = classify_ai_error(exc)
+    return error.kind, str(error), error.retryable
 
 
 def _is_json_mode_rejection(exc: Exception) -> bool:
@@ -493,8 +481,9 @@ def _is_json_mode_rejection(exc: Exception) -> bool:
     只有明确指向该参数时才回退，避免把其他 400（如提示词过长）误判成兼容性问题。
     """
     status = getattr(exc, "status_code", None)
-    text = str(exc).lower()
-    return ((status in (400, 422) or isinstance(exc, TypeError))
+    text = str(getattr(exc, "detail", None) or exc).lower()
+    cause = getattr(exc, "__cause__", None)
+    return ((status in (400, 422) or isinstance(exc, TypeError) or isinstance(cause, TypeError))
             and ("response_format" in text or "json_object" in text or "json mode" in text))
 
 
@@ -581,10 +570,16 @@ class KnowledgeExtractor:
     def __init__(self, temperature: float = 0.15):
         self.client = OpenAI(
             api_key=settings.LLM_API_KEY,
-            base_url=settings.LLM_API_BASE
+            base_url=settings.LLM_API_BASE,
+            max_retries=0,
         )
         # 开发期用 0.15 平衡稳定性与判断力；正式评测（A/B、Gold）传 0 消除采样随机性
         self.temperature = temperature
+
+    @property
+    def ai(self):
+        return AIGateway(
+            self.client, provider="llm", model=settings.LLM_MODEL, operation="extraction")
 
     async def extract(self, text: str, overlap_tokens: int = _OVERLAP_TOKENS) -> dict:
         """
@@ -610,7 +605,7 @@ class KnowledgeExtractor:
         # 鉴权失败/请求被拒/输出截断属于重发也不会变好的错误，不浪费调用。
         for i, r in enumerate(results):
             attempts = 0
-            while (r.get("error") and r.get("retryable", True)
+            while (r.get("error_type") in {"json_invalid", "schema_invalid", "empty_response"}
                    and attempts < _EXTRACTION_RETRY):
                 attempts += 1
                 _logger.warning(
@@ -644,7 +639,7 @@ class KnowledgeExtractor:
         }
         if use_json_mode:
             kwargs["response_format"] = {"type": "json_object"}
-        return self.client.chat.completions.create(**kwargs)
+        return self.ai.chat(**kwargs)
 
     def _extract_single(self, text: str) -> dict:
         """对单个文本块执行提取（同步；由 extract 通过线程池并发调用）。
@@ -682,6 +677,8 @@ class KnowledgeExtractor:
                 error_type, message, retryable = _classify_extraction_error(e)
                 _logger.warning("抽取请求失败: type=%s %s", error_type, message)
                 return _error_result(error_type, message, retryable)
+
+        # 网关逐次记录真实请求；缓存命中路径不会进入这里。
 
         try:
             choice = response.choices[0]

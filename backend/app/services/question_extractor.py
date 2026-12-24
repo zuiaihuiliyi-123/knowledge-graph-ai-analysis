@@ -10,11 +10,16 @@ LLM 兜底抽题（Scope D / P2.3）
 """
 
 import json
+import logging
 import re
 
 from openai import OpenAI
 
+from ..core.ai_gateway import AIGateway, AIRequestError
 from ..core.config import settings
+from ..core.usage import UsageLimitExceeded
+
+_logger = logging.getLogger(__name__)
 
 QUESTION_EXTRACTION_PROMPT = """你是试题结构化专家。请从给定课程文本中抽取试题，并输出严格 JSON。
 
@@ -123,10 +128,17 @@ class QuestionExtractor:
     """LLM 抽题（同步客户端；由调用方串行执行以控制成本与限流）"""
 
     def __init__(self, temperature: float = 0.0):
-        self.client = OpenAI(api_key=settings.LLM_API_KEY, base_url=settings.LLM_API_BASE)
+        self.client = OpenAI(
+            api_key=settings.LLM_API_KEY, base_url=settings.LLM_API_BASE, max_retries=0)
         self.temperature = temperature
         self.calls = 0
         self.prompt_tokens = 0
+
+    @property
+    def ai(self):
+        return AIGateway(
+            self.client, provider="llm", model=settings.LLM_MODEL,
+            operation="question_extraction")
 
     def extract(self, text: str, max_questions: int = None, max_calls: int = None) -> dict:
         """对一段文本抽题；返回 {"questions": [...], "calls": n, "chars": len(text)}
@@ -137,13 +149,14 @@ class QuestionExtractor:
 
         chunks = chunk_text_for_llm(text, max_tokens=6000, overlap_tokens=0)
         items = []
+        errors = []
         for chunk in chunks:
             if max_calls is not None and self.calls >= max_calls:
                 break
             self.calls += 1
             self.prompt_tokens += max(1, len(chunk) // 3)      # 粗估（中文约 3 字符/token）
             try:
-                resp = self.client.chat.completions.create(
+                resp = self.ai.chat(
                     model=settings.LLM_MODEL,
                     messages=[
                         {"role": "system", "content": "你只输出 JSON。"},
@@ -155,8 +168,15 @@ class QuestionExtractor:
                     timeout=settings.EXTRACTION_TIMEOUT,
                 )
                 data = _parse_json(resp.choices[0].message.content)
-            except Exception:
-                continue                                        # 单块失败不影响整体（与抽取服务同策略）
+            except UsageLimitExceeded as exc:
+                errors.append({"error_type": "quota_exceeded", "message": str(exc)})
+                _logger.warning("抽题达到用量上限，停止后续分块: %s", exc)
+                break
+            except (AIRequestError, ValueError, TypeError, KeyError) as exc:
+                error_type = getattr(exc, "kind", "response_invalid")
+                errors.append({"error_type": error_type, "message": str(exc)})
+                _logger.warning("抽题分块失败（%s），继续其余分块: %s", error_type, exc)
+                continue
             for raw in (data.get("questions") or []):
                 normalized = _normalize_item(raw)
                 if normalized:
@@ -164,7 +184,7 @@ class QuestionExtractor:
             if max_questions and len(items) >= max_questions:
                 break
         return {"questions": items[:max_questions] if max_questions else items,
-                "calls": self.calls, "chars": len(text)}
+                "calls": self.calls, "chars": len(text), "errors": errors}
 
 
 def merge_items(rule_items: list, llm_items: list) -> tuple:

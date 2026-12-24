@@ -194,13 +194,22 @@
           >
             <el-icon><Menu /></el-icon>
           </button>
+          <el-button v-if="!store.isAdmin" class="mobile-menu" text :icon="Menu"
+            :aria-label="store.role === 'teacher' ? '打开教学导航' : '打开学习导航'" @click="navOpen = true" />
+          <el-drawer v-model="navOpen" :title="store.role === 'teacher' ? '教学导航' : '学习导航'" direction="ltr" size="min(82vw, 320px)" append-to-body>
+            <nav class="drawer-links">
+              <router-link v-for="item in mobileLinks" :key="item.path" :to="item.path" @click="navOpen = false">
+                <el-icon><component :is="item.icon" /></el-icon>{{ item.title }}
+              </router-link>
+            </nav>
+          </el-drawer>
           <el-breadcrumb separator="/" class="app-breadcrumb">
             <el-breadcrumb-item :to="{ path: homePath }">{{ homeLabel }}</el-breadcrumb-item>
             <el-breadcrumb-item v-for="(c, i) in breadcrumbs" :key="i">{{ c }}</el-breadcrumb-item>
           </el-breadcrumb>
         </div>
         <div class="header-right">
-          <span class="header-greet">
+          <span v-if="route.name !== 'study-home'" class="header-greet">
             <span class="greet-hi">{{ greetText }}</span>
             <b>{{ store.displayName }}</b>
           </span>
@@ -240,6 +249,8 @@
       </el-header>
 
       <el-main id="main-content" class="app-main" tabindex="-1">
+        <el-alert v-if="store.learningDemo" type="warning" :closable="false" show-icon
+          title="独立演示版 · 可体验课程、练习与掌握度。图谱和智能问答请使用完整版。" />
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
             <component :is="Component" />
@@ -248,9 +259,9 @@
       </el-main>
     </el-container>
 
-    <!-- 全局 AI 助手（教师 / 学生共用；课程上下文由 AIChatWidget 从 store.learningContext 读取，
-         教师端的选中态由 TeacherView 同步写入） -->
-    <AIChatWidget v-if="store.isLoggedIn" />
+    <!-- 跨课工作台从资料直达对应问答，避免悬浮球遮挡和沿用上一门课。其余页面按课程上下文显示，
+         教师端的选中态由 TeacherView 同步写入。 -->
+    <AIChatWidget v-if="!store.learningDemo && store.isLoggedIn && !['study-home','mastery','messages'].includes(route.name) && !route.meta.teaching" />
   </el-container>
   </el-config-provider>
 </template>
@@ -262,8 +273,9 @@ import { ElMessageBox } from 'element-plus'
 import zhCn from 'element-plus/dist/locale/zh-cn.mjs'
 import {
   HomeFilled, DataAnalysis, Reading, User, UserFilled, EditPen, Notebook, Compass, Fold, Expand, SwitchButton, Share,
-  Picture, Lock, Folder, Monitor, Document, Guide, Star, Connection, ChatDotRound, ArrowDown,
+  Lock, Folder, Monitor, Document, Guide, Star, Connection, ChatDotRound, ArrowDown,
   Menu, Close,
+  OfficeBuilding, Bell, Aim, School, Calendar,
 } from '@element-plus/icons-vue'
 import { useMediaQuery } from './composables/useMediaQuery'
 import { useAppStore } from './stores/app'
@@ -364,7 +376,11 @@ const STANDALONE_ROUTES = new Set(['login', 'register', 'invite', 'reader', 'not
 const isStandalone = computed(() => STANDALONE_ROUTES.has(route.name))
 
 const teacherMenu = [
-  { path: '/course-center', title: '课程中心', icon: HomeFilled },
+  { path: '/course-center/teaching', title: '教学工作台', icon: HomeFilled },
+  { path: '/messages', title: '消息中心', icon: Bell },
+  { path: '/teacher/assignments', title: '作业管理', icon: Reading },
+  { path: '/teacher/academic', title: '教学管理', icon: School },
+  { path: '/course-center', title: '课程中心', icon: Folder },
   { path: '/dashboard', title: '数据总览', icon: DataAnalysis },
   { path: '/teacher', title: '课程管理', icon: EditPen },
   { path: '/teacher?tab=preview', title: '图谱管理', icon: Share },
@@ -372,8 +388,13 @@ const teacherMenu = [
   { path: '/teacher?tab=grading', title: '主观题批改', icon: EditPen },
   { path: '/profile', title: '个人中心', icon: User },
 ]
+const navOpen = ref(false)
 const studentMenu = [
-  { path: '/course-center', title: '课程中心', icon: HomeFilled },
+  { path: '/course-center/today', title: '今日学习', icon: HomeFilled },
+  { path: '/course-center/academic', title: '考试与课堂', icon: Calendar },
+  { path: '/messages', title: '消息中心', icon: Bell },
+  { path: '/mastery', title: '掌握度与路径', icon: Aim },
+  { path: '/course-center', title: '课程中心', icon: Folder },
   { path: '/student', title: '学习总览', icon: DataAnalysis },
   {
     // 学习空间分组：课程文档/图谱浏览/做题练习是学习空间内的 Tab，
@@ -392,11 +413,13 @@ const studentMenu = [
   },
   { path: '/profile', title: '个人中心', icon: User },
 ]
+const mobileLinks = computed(() => menuItems.value.flatMap((item) => item.children || [item]))
 // 管理员导航：平台治理 / 用户管理 / 课程管理 / 资源管理 / 课程治理 / 系统监控 / 审计日志
 // 刻意不含「课程中心」——管理员不参与教学，其课程视图是 /admin/courses（全平台课程）
 const adminMenu = [
   { path: '/admin', title: '工作台', icon: HomeFilled },
   { path: '/admin/users', title: '用户管理', icon: UserFilled },
+  { path: '/admin/tenants', title: '租户管理', icon: OfficeBuilding },
   { path: '/admin/courses', title: '课程管理', icon: Reading },
   { path: '/admin/resources', title: '资源管理', icon: Folder },
   { path: '/admin/fusion', title: '知识融合', icon: Connection },
@@ -407,10 +430,25 @@ const adminMenu = [
 ]
 const menuItems = computed(() => {
   if (store.role === 'admin') return adminMenu
-  return store.role === 'teacher' ? teacherMenu : studentMenu
+  const menu = store.role === 'teacher' ? teacherMenu : studentMenu
+  if (!store.learningDemo) return menu
+  const available = item => !['/teacher?tab=preview', '/student?tab=browse', '/student?tab=qa', '/student?tab=path'].includes(item.path)
+  return menu.filter(available).map(item => item.children
+    ? { ...item, children: item.children.filter(available) } : item)
 })
 
+// 收藏的旧链接也应回到可用页面，避免演示版停留在隐藏的标签页。
+watch(() => [store.learningDemo, route.path, route.query.tab], ([demo, path, tab]) => {
+  if (!demo) return
+  if (path === '/student' && ['qa', 'browse', 'path'].includes(tab)) {
+    router.replace({ path, query: { ...route.query, tab: 'documents' } })
+  } else if (path === '/teacher' && ['preview', 'edit'].includes(tab)) {
+    router.replace({ path, query: { ...route.query, tab: 'courses' } })
+  }
+}, { immediate: true })
+
 const activeMenu = computed(() => {
+  if (route.name === 'assignment') return '/teacher/assignments'
   if (route.path === '/teacher') {
     if (route.query.tab === 'questions') return '/teacher?tab=questions'
     if (route.query.tab === 'grading') return '/teacher?tab=grading'
@@ -428,11 +466,19 @@ const activeMenu = computed(() => {
 })
 
 // 面包屑与品牌区/首页链接的目标都随角色变化：管理员的"首页"是 /admin 而不是课程中心
-const homePath = computed(() => (store.role === 'admin' ? '/admin' : '/course-center'))
+const homePath = computed(() => store.role === 'student' ? '/course-center/today' : store.isAdmin ? '/admin' : '/course-center/teaching')
 const homeLabel = computed(() => (store.role === 'admin' ? '工作台' : '首页'))
 
 const breadcrumbs = computed(() => {
+  if (route.name === 'assignment') return ['作业管理', '作业详情']
   const map = {
+    '/messages': ['消息中心'],
+    '/mastery': ['掌握度与路径'],
+    '/teacher/assignments': ['作业管理'],
+    '/teacher/academic': ['教学管理'],
+    '/course-center/teaching': ['教学工作台'],
+    '/course-center/today': ['今日学习'],
+    '/course-center/academic': ['考试与课堂'],
     '/dashboard': ['数据总览'],
     '/teacher': ['课程管理', route.query.tab ? tabTitle(route.query.tab) : '我的课程'],
     '/student': ['学习空间', route.query.tab ? studentTabTitle(route.query.tab) : '学习总览'],
@@ -442,6 +488,7 @@ const breadcrumbs = computed(() => {
     '/403': ['无权限'],
     '/admin': ['管理工作台'],
     '/admin/users': ['用户管理'],
+    '/admin/tenants': ['租户管理'],
     '/admin/courses': ['课程管理'],
     '/admin/resources': ['资源管理'],
     '/admin/fusion': ['知识融合'],
@@ -478,10 +525,12 @@ const greetText = computed(() => {
 
 const healthClass = computed(() => {
   if (store.healthChecking) return 'checking'
+  if (store.learningDemo && store.backendOnline) return 'limited'
   return store.backendOnline ? 'online' : 'offline'
 })
 const healthText = computed(() => {
   if (store.healthChecking) return '服务检测中…'
+  if (store.learningDemo && store.backendOnline) return '独立演示 · 功能受限'
   return store.backendOnline ? '后端服务在线' : '后端服务未连接'
 })
 
@@ -871,6 +920,7 @@ onMounted(() => {
   border-radius: 50%;
   flex-shrink: 0;
 }
+.health-dot.limited { background: #ffc266; }
 .health-dot.online { background: #3ddc97; box-shadow: 0 0 8px #3ddc97; }
 .health-dot.offline { background: #ff6b81; box-shadow: 0 0 8px #ff6b81; }
 .health-dot.checking { background: #ffc266; box-shadow: 0 0 8px #ffc266; animation: kg-spin-glow 1.4s linear infinite; }
@@ -980,7 +1030,25 @@ onMounted(() => {
 .page-enter-from { opacity: 0; transform: translateY(10px); }
 .page-leave-to { opacity: 0; transform: translateY(-6px); }
 
+.mobile-menu { display: none; }
+.drawer-links { display: grid; gap: 4px; }
+.drawer-links a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-primary);
+  padding: 14px;
+  text-decoration: none;
+  border-radius: 10px;
+}
+.drawer-links a:hover { background: var(--color-bg-hover); }
+
 @media (max-width: 768px) {
+  .compact-shell .app-sidebar { display: none; }
+  .compact-shell .mobile-menu { display: inline-flex; width: 42px; height: 44px; font-size: 19px; }
+  .compact-shell .app-header { padding: 0 14px 0 4px; }
+  .compact-shell .header-left { display: flex; align-items: center; gap: 4px; }
+  .compact-shell .app-breadcrumb { font-size: 12px; }
   .header-greet { display: none; }
   .app-main { padding: 14px; }
 }

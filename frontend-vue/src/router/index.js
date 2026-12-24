@@ -13,9 +13,12 @@ function readRole() {
   return readUser()?.role
 }
 
-/** 按角色决定登录后的落点（课程中心是教师与学生共用的首页；管理员落管理工作台） */
+/** 按角色决定登录后的落点（学生进入今日学习，教师进入教学工作台，管理员进入管理工作台） */
 function homeFor(role) {
+  if (!role) return { name: 'login' }
   if (role === 'admin') return { path: '/admin' }
+  if (role === 'student') return { name: 'study-home' }
+  if (role === 'teacher') return { name: 'teaching-home' }
   return { path: '/course-center', query: { tab: 'mine' } }
 }
 
@@ -49,6 +52,52 @@ const router = createRouter({
       // 根路径按角色分流（函数式 redirect 在导航时才求值，能读到最新角色）
       path: '/',
       redirect: () => homeFor(readRole()),
+    },
+    {
+      path: '/messages', name: 'messages', meta: { title: '消息中心' },
+      component: () => import('../views/MessagesView.vue'),
+    },
+    {
+      path: '/mastery', name: 'mastery', meta: { title: '掌握度与路径' },
+      component: () => import('../views/MasteryView.vue'),
+    },
+    {
+      path: '/course-center/teaching',
+      name: 'teaching-home',
+      component: () => import('../views/TeachingHomeView.vue'),
+      meta: { title: '教学工作台', teaching: true },
+    },
+    {
+      path: '/teacher/assignments',
+      name: 'assignments',
+      component: () => import('../views/TeachingHomeView.vue'),
+      meta: { title: '作业管理', teaching: true },
+    },
+    {
+      path: '/teacher/assignments/:cid(\\d+)/:tid(\\d+)',
+      name: 'assignment',
+      component: () => import('../views/AssignmentView.vue'),
+      meta: { title: '作业详情', teaching: true },
+    },
+    {
+      // 教学管理与教务业务（成员 C）：学期归档 / 班级名单 / 章节进度 / 作业考试 / 组卷 / 资源 / 签到互动
+      path: '/teacher/academic',
+      name: 'academic',
+      component: () => import('../views/AcademicView.vue'),
+      meta: { title: '教学管理', teaching: true },
+    },
+    {
+      path: '/course-center/today',
+      name: 'study-home',
+      component: () => import('../views/StudyHomeView.vue'),
+      meta: { title: '今日学习' },
+    },
+    {
+      // 学生端：在线考试与限时测验、课堂签到与互动、作业请假
+      path: '/course-center/academic',
+      name: 'student-academic',
+      component: () => import('../views/StudentAcademicView.vue'),
+      meta: { title: '考试与课堂' },
     },
     {
       // 课程中心：教师 / 学生共用（我的课程 / 发现课程 / 加入课程）
@@ -136,6 +185,13 @@ const router = createRouter({
       meta: { title: '课程管理', admin: true },
     },
     {
+      // 租户管理：组织/学校级隔离，仅平台管理员可操作
+      path: '/admin/tenants',
+      name: 'admin-tenants',
+      component: () => import('../views/admin/AdminTenantsView.vue'),
+      meta: { title: '租户管理', admin: true },
+    },
+    {
       path: '/admin/resources',
       name: 'admin-resources',
       component: () => import('../views/admin/AdminResourcesView.vue'),
@@ -185,7 +241,7 @@ router.beforeEach((to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   // 已登录用户不应再看到登录 / 注册页
-  if ((to.name === 'login' || to.name === 'register') && token) {
+  if ((to.name === 'login' || to.name === 'register') && token && role) {
     return homeFor(role)
   }
 
@@ -196,6 +252,10 @@ router.beforeEach((to) => {
       && !to.meta?.public) {
     return { name: 'change-password', query: { forced: '1' } }
   }
+
+  if (to.meta.teaching && role !== 'teacher') return homeFor(role)
+  if (to.name === 'messages' && role === 'admin') return homeFor(role)
+  if (['study-home','mastery','student-academic'].includes(to.name) && role !== 'student') return homeFor(role)
 
   // 管理员端：仅 admin 可进；学生 / 教师落到 /403（不是静默跳回自己首页，
   // 否则用户点了管理员链接却"什么都没发生"，无法判断是权限问题还是页面出错）

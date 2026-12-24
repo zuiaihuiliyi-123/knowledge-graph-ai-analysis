@@ -64,7 +64,7 @@ test('管理员：重置密码后可用新密码真实登录，旧密码失效',
 
   // 造一个专用学生账号（e2e 前缀，跑完由清理步骤删除）
   const username = `e2e_pw_${RUN}`
-  const reg = await api(page, 'post', '/api/auth/register',
+  const reg = await api(page, 'post', '/api/v1/auth/register',
     undefined, { username, password: 'OldPass123', role: 'student' })
   expect((await reg.json()).code, '注册探针账号').toBe(0)
 
@@ -84,7 +84,7 @@ test('管理员：重置密码后可用新密码真实登录，旧密码失效',
   expect(resetBody.data.generated).toBe(true)
 
   // ---- 新密码真实登录（走登录接口，不是只看返回体）----
-  const loginNew = await api(page, 'post', '/api/auth/login',
+  const loginNew = await api(page, 'post', '/api/v1/auth/login',
     undefined, { username, password: generated })
   const loginNewBody = await loginNew.json()
   expect(loginNewBody.code, '用重置后的密码登录成功').toBe(0)
@@ -93,7 +93,7 @@ test('管理员：重置密码后可用新密码真实登录，旧密码失效',
     '重置后的账号被要求首次改密').toBe(1)
 
   // ---- 旧密码失效 ----
-  const loginOld = await api(page, 'post', '/api/auth/login',
+  const loginOld = await api(page, 'post', '/api/v1/auth/login',
     undefined, { username, password: 'OldPass123' })
   expect((await loginOld.json()).code, '旧密码已失效').not.toBe(0)
 
@@ -115,7 +115,7 @@ test('管理员：重置密码后可用新密码真实登录，旧密码失效',
 
   // ---- 新密码可登录、且不再要求改密 ----
   await page.evaluate(() => localStorage.clear())
-  const again = await api(page, 'post', '/api/auth/login', undefined,
+  const again = await api(page, 'post', '/api/v1/auth/login', undefined,
     { username, password: 'SelfChosen123' })
   const againBody = await again.json()
   expect(againBody.code, '自选的新密码可登录').toBe(0)

@@ -102,7 +102,7 @@ async def batch_upload_documents(
 
 
 @router.get("")
-async def list_documents(
+def list_documents(
     course_id: str = Query(..., description="课程 ID"),
     current_user: dict = Depends(get_current_user),
 ):
@@ -115,7 +115,7 @@ async def list_documents(
 
 
 @router.get("/{doc_id}")
-async def get_document(doc_id: int, current_user: dict = Depends(get_current_user)):
+def get_document(doc_id: int, current_user: dict = Depends(get_current_user)):
     """文档详情（课程成员可见）。
 
     课程中心改造：原先限教师（require_teacher），现改为按课程成员关系判定——
@@ -133,7 +133,7 @@ _CONTENT_ERROR_STATUS = {2001: 404, 2002: 404, 2003: 404, 4003: 403}
 
 
 @router.get("/{doc_id}/content", response_class=FileResponse)
-async def get_document_content(doc_id: int, current_user: dict = Depends(get_current_user)):
+def get_document_content(doc_id: int, current_user: dict = Depends(get_current_user)):
     """在线阅读：返回文档原始字节流（PDF/TXT/MD/DOCX）。
 
     - 权限与文档列表口径一致（课程成员可见；非成员由服务层返回 4003 → HTTP 403）
@@ -172,7 +172,7 @@ async def retry_document(doc_id: int, current_user: dict = Depends(require_teach
 
 
 @router.delete("/{doc_id}")
-async def delete_document(doc_id: int, current_user: dict = Depends(require_teacher)):
+def delete_document(doc_id: int, current_user: dict = Depends(require_teacher)):
     """删除文档（仅该文档所属课程的教师；Phase 5 仅删记录+文件，图谱级清理留待 Phase 8/9）"""
     result = DocumentService.delete_document(doc_id, current_user["user_id"])
     return success(result["data"]) if result["ok"] else error(result["code"], result["message"])

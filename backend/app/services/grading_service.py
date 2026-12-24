@@ -138,14 +138,15 @@ class GradingService:
         }}
 
     @staticmethod
-    def grade_one(user_id: int, record_id: int, score, comment: str = None) -> dict:
+    def grade_one(user_id: int, record_id: int, score, comment: str = None, task_id: int | None = None, reason=None) -> dict:
         """批改单条作答：校验归属与题型 → 就地更新分数/评语 → 返回批改结果"""
         record = sql_db.get_answer_record(record_id)
         if record is None:
             return {"ok": False, "code": 2002,
                     "message": f"作答记录不存在: record_id={record_id}"}
 
-        question = sql_db.get_question(record["question_id"])
+        question = (sql_db.paper_question(task_id, record["question_id"]) if task_id is not None
+                    else sql_db.grading_question(record))
         if question is None:
             return {"ok": False, "code": 2002, "message": "题目已被删除，无法批改该作答"}
 
@@ -164,7 +165,7 @@ class GradingService:
         text = (comment or "").strip()[:MAX_COMMENT_LEN] or None
 
         updated = sql_db.grade_answer_record(
-            record_id, value, value >= GRADE_PASS_SCORE, user_id, text,
+            record_id, value, value >= GRADE_PASS_SCORE, user_id, text, task_id=task_id, reason=reason,
         )
         if not updated:
             return {"ok": False, "code": 2002, "message": "批改失败：记录状态已变化，请刷新后重试"}
@@ -206,7 +207,7 @@ class GradingService:
             if record is None:
                 skipped.append({"record_id": rid_int, "reason": "记录不存在"})
                 continue
-            question = sql_db.get_question(record["question_id"])
+            question = sql_db.grading_question(record)
             if question is None:
                 skipped.append({"record_id": rid_int, "reason": "题目已删除"})
                 continue

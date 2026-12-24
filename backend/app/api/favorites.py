@@ -26,7 +26,7 @@ def _reply(result: dict) -> dict:
 
 
 @router.get("")
-async def list_favorites(
+def list_favorites(
     course_id: str = Query(None, description="课程 ID（可选，缺省返回全部课程的收藏）"),
     document_id: str = Query(None, description="文档 ID（可选，Phase 8B 按文档隔离）"),
     current_user: dict = Depends(get_current_user),
@@ -40,14 +40,14 @@ async def list_favorites(
 
 
 @router.post("")
-async def add_favorite(request: FavoriteCreate, current_user: dict = Depends(get_current_user)):
+def add_favorite(request: FavoriteCreate, current_user: dict = Depends(get_current_user)):
     """新增收藏（幂等：重复收藏不产生重复记录；需为课程成员）"""
     return _reply(FavoriteService.add(
         current_user, request.course_id, request.document_id, request.kp_id))
 
 
 @router.delete("/{kp_id}")
-async def remove_favorite(
+def remove_favorite(
     kp_id: str,
     course_id: str = Query(..., description="课程 ID（收藏按课程隔离，删除需指定课程）"),
     document_id: str = Query(..., description="文档 ID（Phase 8B 按文档隔离）"),

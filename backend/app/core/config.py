@@ -94,6 +94,29 @@ class Settings:
     # 锚定到 backend/ 目录，消除“从哪个目录启动”导致的路径漂移
     SQLITE_DB_PATH: str = _resolve_path(os.getenv("SQLITE_DB_PATH", "./data/app.db"))
 
+    # ---- 关系型数据库后端选择（双后端支持）----
+    # DB_BACKEND=sqlite（默认，行为与历史完全一致）| mysql。
+    # 选 mysql 时需同时配置 MYSQL_* 五项；表结构由 app/db/dialect.py 把
+    # SQLite DDL 自动翻译为 MySQL 方言（ENGINE=InnoDB / utf8mb4），
+    # 存量数据用 scripts/migrate_sqlite_to_mysql.py 一次性搬迁。
+    DB_BACKEND: str = (os.getenv("DB_BACKEND", "sqlite") or "sqlite").strip().lower()
+
+    # MySQL 连接配置（仅 DB_BACKEND=mysql 时生效）
+    MYSQL_HOST: str = os.getenv("MYSQL_HOST", "127.0.0.1")
+    MYSQL_PORT: int = int(os.getenv("MYSQL_PORT", "3306") or 3306)
+    MYSQL_USER: str = os.getenv("MYSQL_USER", "root")
+    # 刻意不内置默认口令（与 NEO4J_PASSWORD 同一纪律）
+    MYSQL_PASSWORD: str = os.getenv("MYSQL_PASSWORD", "")
+    MYSQL_DATABASE: str = os.getenv("MYSQL_DATABASE", "kgqa")
+
+    # ---- Redis 协作层（可选；详见 app/core/cache.py 的说明表）----
+    # 默认 memory/local：不建立任何 Redis 连接，行为与历史完全一致。
+    REDIS_URL: str = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0")
+    # CACHE_BACKEND=redis：vector_index 缓存失效跨进程即时生效（版本键比对）
+    CACHE_BACKEND: str = (os.getenv("CACHE_BACKEND", "memory") or "memory").strip().lower()
+    # TASK_QUEUE=arq：文档处理任务进 ARQ 队列（worker 独立进程：python -m arq app.worker.WorkerSettings）
+    TASK_QUEUE: str = (os.getenv("TASK_QUEUE", "local") or "local").strip().lower()
+
     # ---- 启动前自动备份（数据保障）----
     # 每次启动在 init_tables()（一串幂等迁移，属写操作）之前留一份库快照，
     # 轮转只保留最近 AUTO_BACKUP_KEEP 份。为什么必须有：
@@ -123,6 +146,34 @@ class Settings:
     )
     EXTRACT_CACHE_DIR: str = _resolve_path(os.getenv("EXTRACT_CACHE_DIR", "./data/extract_cache"))
 
+    # ---- AI 异常、重试与用量控制 ----
+    AI_MAX_RETRIES: int = max(0, int(os.getenv("AI_MAX_RETRIES", "2") or 2))
+    AI_RETRY_BASE_DELAY: float = max(0.0, float(os.getenv("AI_RETRY_BASE_DELAY", "0.5") or 0.5))
+    AI_RETRY_MAX_DELAY: float = max(0.0, float(os.getenv("AI_RETRY_MAX_DELAY", "8") or 8))
+    AI_RETRY_JITTER: float = max(0.0, float(os.getenv("AI_RETRY_JITTER", "0.2") or 0.2))
+
+    # 每条真实 LLM/Embedding 响应写一行 t_ai_usage；抽取缓存命中不计费。
+    # USAGE_RECORDING=0 可整体关闭（评测/排障时使用）。
+    USAGE_RECORDING: bool = (
+        os.getenv("USAGE_RECORDING", "1").strip().lower()
+        not in ("0", "false", "no", "off")
+    )
+    # 流式问答是否请求上游返回 usage（OpenAI 兼容的 stream_options）。
+    LLM_STREAM_INCLUDE_USAGE: bool = (
+        os.getenv("LLM_STREAM_INCLUDE_USAGE", "1").strip().lower()
+        not in ("0", "false", "no", "off")
+    )
+    # 0 = 不限额。token 按自然日、请求数按滚动一分钟统计；限额的优先级为
+    # 全局 → 租户 → 课程 → 用户，任一维度超限即拒绝，且不会请求供应商。
+    AI_GLOBAL_DAILY_TOKEN_LIMIT: int = max(0, int(os.getenv("AI_GLOBAL_DAILY_TOKEN_LIMIT", "0") or 0))
+    AI_TENANT_DAILY_TOKEN_LIMIT: int = max(0, int(os.getenv("AI_TENANT_DAILY_TOKEN_LIMIT", "0") or 0))
+    AI_COURSE_DAILY_TOKEN_LIMIT: int = max(0, int(os.getenv("AI_COURSE_DAILY_TOKEN_LIMIT", "0") or 0))
+    AI_USER_DAILY_TOKEN_LIMIT: int = max(0, int(os.getenv("AI_USER_DAILY_TOKEN_LIMIT", "0") or 0))
+    AI_GLOBAL_REQUESTS_PER_MINUTE: int = max(0, int(os.getenv("AI_GLOBAL_REQUESTS_PER_MINUTE", "0") or 0))
+    AI_TENANT_REQUESTS_PER_MINUTE: int = max(0, int(os.getenv("AI_TENANT_REQUESTS_PER_MINUTE", "0") or 0))
+    AI_COURSE_REQUESTS_PER_MINUTE: int = max(0, int(os.getenv("AI_COURSE_REQUESTS_PER_MINUTE", "0") or 0))
+    AI_USER_REQUESTS_PER_MINUTE: int = max(0, int(os.getenv("AI_USER_REQUESTS_PER_MINUTE", "0") or 0))
+
     # 断点续跑（阶段 4）：解析文本与抽取结果作为「中间产物」落盘，
     # 进程重启后若产物仍在且与文件一致（sha256 校验），启动恢复就**接着跑**
     # 而不是把文档标成 FAILED。RESUME_ON_STARTUP=0 可退回「全部标失败」的旧行为。
@@ -148,7 +199,8 @@ class Settings:
 
     # 知识提取配置
     EXTRACTION_TIMEOUT: int = 60  # 秒
-    QA_TIMEOUT: int = 15  # 秒
+    QA_TIMEOUT: int = max(1, int(os.getenv("QA_TIMEOUT", "30")))
+    EMBEDDING_TIMEOUT: int = max(1, int(os.getenv("EMBEDDING_TIMEOUT", "15")))
 
     # 认证（JWT 签名密钥）
     # 取值优先级见文件上方 _load_secret_key()：合规环境变量 → 本地随机密钥文件 → 进程内随机。
@@ -177,6 +229,14 @@ class Settings:
     # 前端使用 Authorization: Bearer（localStorage），不依赖 Cookie。
     CORS_ORIGINS: str = os.getenv(
         "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+
+    # 接口文档开关（/docs、/redoc、/openapi.json）。开发与答辩演示默认开启；
+    # 公网长期部署建议 DOCS_ENABLED=0，避免把全部接口形状公开给陌生人。
+    # 注意：单端口托管前端（FRONTEND_DIST）时，关闭文档不影响 SPA 回退。
+    DOCS_ENABLED: bool = (
+        os.getenv("DOCS_ENABLED", "1").strip().lower()
+        not in ("0", "false", "no", "off")
+    )
 
     # 日志级别（DEBUG/INFO/WARNING/ERROR）
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()

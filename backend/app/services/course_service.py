@@ -9,6 +9,8 @@ import os
 
 from ..core.codes import gen_join_code
 from ..core.database import db
+from ..core.permissions import Permissions
+from ..core.tenancy import DEFAULT_TENANT_ID
 from ..core.sql_database import JOIN_MODES, course_is_visible, sql_db
 from ..core.storage import resolve_document_path
 from .document_service import DocumentService
@@ -45,7 +47,7 @@ class CourseService:
                       course_code: str = None, description: str = None,
                       join_mode: str = "approval", organization: str = None,
                       category: str = None, cover: str = None,
-                      is_public: int = 1) -> dict:
+                      is_public: int = 1, tenant_id: int = None) -> dict:
         # 参数校验
         if not course_name or not course_name.strip():
             return {"ok": False, "code": 1001, "message": "课程名不能为空"}
@@ -85,6 +87,7 @@ class CourseService:
             course_code=course_code, description=description,
             join_code=join_code, join_mode=join_mode, organization=organization,
             category=category, cover=cover, is_public=is_public,
+            tenant_id=tenant_id if tenant_id is not None else DEFAULT_TENANT_ID,
         )
         # 教师自动成为该课程的 approved 教师成员（与「课程成员」模型一致）
         sql_db.upsert_membership(course_id, teacher_id, "teacher", "approved", "create")
@@ -100,7 +103,8 @@ class CourseService:
                      teacher_id: int = None, keyword: str = None,
                      course_ids: list = None, category: str = None,
                      is_public: int = None, exclude_course_ids: list = None,
-                     viewer: dict = None, membership_map: dict = None) -> dict:
+                     viewer: dict = None, membership_map: dict = None,
+                     tenant_id: int = None) -> dict:
         """课程列表。
 
         viewer：当前登录用户。传入时，仅对「该用户可管理的课程」附带 join_code——
@@ -116,22 +120,24 @@ class CourseService:
             page, page_size, teacher_id, keyword,
             category=category, is_public=is_public,
             course_ids=course_ids, exclude_course_ids=exclude_course_ids,
+            tenant_id=tenant_id,
         )
 
-        # 可管理该课程 => 可以看加课码；同时记录当前用户成员关系，供前端区分主讲/协作教师
+        # 可管理该课程 => 可以看加课码。
+        # 统一走 Permissions.can_manage_course：除了「创建者 / 已通过协作教师」，
+        # 还要求账号当前角色仍是 teacher/admin。旧写法只看成员快照，账号被降级为
+        # 学生后仍能从列表里拿到加课码（加课码就是加入凭证，属于越权泄露）。
         manageable = set()
         if viewer:
-            for c in rows:
-                if c["teacher_id"] == viewer["user_id"]:
-                    manageable.add(c["course_id"])
             if membership_map is None:
                 membership_map = {
                     m["course_id"]: m
                     for m in sql_db.list_memberships_by_user(viewer["user_id"])
                 }
-            for m in membership_map.values():
-                if m["role"] == "teacher" and m["status"] == "approved":
-                    manageable.add(m["course_id"])
+            for c in rows:
+                if Permissions.can_manage_course(
+                        c, membership_map.get(c["course_id"]), viewer):
+                    manageable.add(c["course_id"])
         else:
             membership_map = membership_map or {}
 
@@ -155,8 +161,9 @@ class CourseService:
                     {"cids": cids},
                 ):
                     edge_counts[r["cid"]] = r["cnt"]
-            except Exception:
-                pass
+            except Exception as exc:
+                # Neo4j 不可用属可降级场景，但统计会变成 0；留痕便于排查「节点数一直为 0」
+                _logger.warning("课程列表图谱计数失败，已跳过: %s", exc)
 
         member_counts = sql_db.member_counts_by_course(cids)
 
@@ -209,9 +216,10 @@ class CourseService:
         status='pending' 时返回「申请中 / 被拒绝」的课程（学生查看审核进度与意见）。
         """
         uid, role = user["user_id"], user.get("role", "")
+        tenant_id = user.get("tenant_id")
         memberships = {m["course_id"]: m for m in sql_db.list_memberships_by_user(uid)}
         if status == "approved":
-            ids = sql_db.list_accessible_course_ids(uid, role)
+            ids = sql_db.list_accessible_course_ids(uid, role, tenant_id=tenant_id)
         else:
             ids = [cid for cid, m in memberships.items()
                    if m["status"] in ("pending", "rejected")]
@@ -221,7 +229,8 @@ class CourseService:
 
         r = CourseService.list_courses(page, page_size, None, keyword,
                                        course_ids=ids, viewer=user,
-                                       membership_map=memberships)
+                                       membership_map=memberships,
+                                       tenant_id=tenant_id)
         for item in r["data"]["items"]:
             m = memberships.get(item["course_id"]) or {}
             # 课程创建者即使没有成员行也算教师
@@ -243,7 +252,8 @@ class CourseService:
         memberships = {m["course_id"]: m for m in sql_db.list_memberships_by_user(uid)}
         r = CourseService.list_courses(page, page_size, None, keyword,
                                        category=category, is_public=1,
-                                       exclude_course_ids=list(memberships))
+                                       exclude_course_ids=list(memberships),
+                                       tenant_id=user.get("tenant_id"))
         # 发现课程页不带加课码：这里的课程调用者都不是教师（自己创建的课已被排除）
         # 只保留「对学生可见」的课程：业务状态开放 **且** 未被平台下架 / 归档。
         # 判定口径统一在 course_is_visible，避免各处自行组合 status 与 governance_status。
@@ -307,15 +317,14 @@ class CourseService:
             "pending_count": counts.get("pending", 0),
         }
         # 加课码只对课程教师可见（学生拿到码也只会重复加入，没有必要暴露）。
-        # 协作教师必须仍是 **approved** 成员才可见：get_membership 不过滤状态，
-        # 待审核 / 被拒绝 / 已被移除的教师同样有一行成员记录，旧写法会让
-        # （例如刚被移除的）协作者继续拿到可用的加课码，绕开教师审核重新进课。
+        # 判定复用 Permissions.can_manage_course：
+        # - 协作教师必须是 role=teacher 且仍为 approved（待审核/被拒/已移除都不行，
+        #   否则刚被移除的协作者还能拿到可用加课码绕开审核重新进课）；
+        # - 创建者账号被降级为 student 后也不再下发。
         if viewer:
             viewer_id = viewer["user_id"]
-            is_owner = viewer_id == course["teacher_id"]
-            member = sql_db.get_membership(course_id, viewer_id) if not is_owner else None
-            if is_owner or (viewer.get("role") == "teacher"
-                            and member and member.get("status") == "approved"):
+            member = sql_db.get_membership(course_id, viewer_id)
+            if Permissions.can_manage_course(course, member, viewer):
                 data["join_code"] = course.get("join_code")
         return {"ok": True, "code": 0, "message": "success", "data": data}
 

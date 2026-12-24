@@ -1,25 +1,33 @@
 """
 FastAPI 应用入口
 """
+import asyncio
 import logging
+import mimetypes
+import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
+from .core.ai_gateway import AIRequestError
 from .core.config import settings
+from .db import dialect
+from .core.usage import UsageLimitExceeded
 from .core import metrics
 from .core.database import db
 from .core.sql_database import sql_db
 from .services.document_service import DocumentService
 from .api import (auth, courses, knowledge_graph, qa, learning_path, graph, documents,
                   learning, dashboard, favorites, teacher,
-                  course_members, invites, profile, questions, practice, grading,
-                  admin, admin_fusion)
+                  course_members, invites, profile, questions, practice, grading, study,
+                  admin, admin_fusion, academic)
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL, logging.INFO),
@@ -64,16 +72,18 @@ async def lifespan(app: FastAPI):
     # 一旦某次迁移出问题，用这次启动前的快照即可回到上一个可用状态。
     # 备份失败不阻塞启动（见 SQLDatabase.auto_backup 的取舍说明）。
     sql_db.auto_backup()
-    sql_db.init_tables()
-    sql_db.ensure_default_teacher()
-    sql_db.ensure_default_admin()
+    # 建表/迁移与默认账号初始化是同步 SQLite DDL/DML，移出事件循环
+    await asyncio.to_thread(sql_db.init_tables)
+    await asyncio.to_thread(sql_db.ensure_default_teacher)
+    await asyncio.to_thread(sql_db.ensure_default_admin)
 
     # 重启恢复：解析/抽取/建图都在进程内的 asyncio 任务里跑，进程重启后库里会残留
     # PARSING / EXTRACTING / BUILDING —— 没有任务在跑却一直显示「处理中」。这里收敛为
     # FAILED 并写明原因，教师才能看到「重试」。多 worker 部署请设 RECONCILE_ON_STARTUP=0。
     if settings.RECONCILE_ON_STARTUP:
         try:
-            DocumentService.reconcile_interrupted()
+            # 恢复扫描是同步 SQLite/调度操作，且可能排后台任务；移出事件循环
+            await asyncio.to_thread(DocumentService.reconcile_interrupted)
         except Exception:  # noqa: BLE001 - 恢复失败不应阻止服务启动
             _logger.exception("启动恢复失败（不影响启动）")
 
@@ -82,7 +92,8 @@ async def lifespan(app: FastAPI):
     # 批量建图与图谱读取都会慢一个量级，`kp_id` 唯一约束也缺失。
     # 图库不可用时只告警：不能让「没装 Neo4j」阻止整个服务启动（既有降级路径保留）。
     try:
-        if db.init_schema():
+        # Neo4j 同步驱动（建约束/索引是 DDL，可能秒级），移出事件循环
+        if await asyncio.to_thread(db.init_schema):
             _logger.info("Neo4j 约束与索引初始化完成")
         else:
             _logger.warning("Neo4j 不可达，已跳过约束/索引初始化（服务仍可启动，图谱功能会降级）")
@@ -103,7 +114,44 @@ app = FastAPI(
     version=settings.VERSION,
     description="基于AIGC的课程知识图谱智能构建与学习系统",
     lifespan=lifespan,
+    # 接口文档默认开放（开发/答辩演示方便）；公网长期部署建议 DOCS_ENABLED=0，
+    # 避免把全部接口形状公开给陌生人。关掉后 /docs、/redoc、/openapi.json 均 404。
+    docs_url="/docs" if settings.DOCS_ENABLED else None,
+    redoc_url="/redoc" if settings.DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if settings.DOCS_ENABLED else None,
 )
+
+# ---- 单端口对外部署：可选托管前端构建产物（说明见 docs/外网访问指南.md）----
+# 默认关闭，行为与之前完全一致：开发时前端由 Vite(:5173) 提供、/api 反代到 8000。
+# 需要「别人的电脑用浏览器直接访问」时（局域网 / 内网穿透 / 云服务器），设置
+#   FRONTEND_DIST=<仓库>/frontend-vue/dist
+# 前端与 API 由 8000 **同源**提供：只暴露一个端口、无需 CORS、也只需一条隧道，
+# 且不会把 Vite 开发服务器（不适合公网）暴露出去。改前端后要重新 npm run build。
+_FRONTEND_DIST: Path | None = None
+
+
+def _resolve_frontend_dist() -> Path | None:
+    raw = (os.getenv("FRONTEND_DIST") or "").strip()
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        # 相对路径按 backend/ 解析（与 UPLOAD_DIR 等既有路径变量保持一致）
+        path = Path(__file__).resolve().parents[1] / path
+    path = path.resolve()
+    if (path / "index.html").is_file():
+        return path
+    _logger.warning(
+        "FRONTEND_DIST=%s 下缺少 index.html，前端静态托管未启用；"
+        "请先在 frontend-vue 目录执行 npm run build（或 python start.py --public）",
+        raw,
+    )
+    return None
+
+
+_FRONTEND_DIST = _resolve_frontend_dist()
+if _FRONTEND_DIST is not None:
+    _logger.info("已启用前端静态托管：%s", _FRONTEND_DIST)
 
 
 @app.middleware("http")
@@ -185,6 +233,17 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return _error_response(422, 4001, f"参数校验失败：{field}{msg}")
 
 
+@app.exception_handler(UsageLimitExceeded)
+async def usage_limit_exception_handler(request: Request, exc: UsageLimitExceeded):
+    return _error_response(429, 4029, str(exc))
+
+
+@app.exception_handler(AIRequestError)
+async def ai_request_exception_handler(request: Request, exc: AIRequestError):
+    status = 429 if exc.kind == "rate_limit" else 503
+    return _error_response(status, 5030, str(exc))
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """兜底未捕获异常：记录完整堆栈到服务端日志，对外只返回固定文案。"""
@@ -193,8 +252,10 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 # 注册路由
 app.include_router(auth.router)
+app.include_router(auth.legacy_router)
 app.include_router(courses.router)
 app.include_router(knowledge_graph.router)
+app.include_router(knowledge_graph.legacy_router)
 app.include_router(qa.router)
 app.include_router(learning_path.router)
 app.include_router(learning.router)
@@ -210,6 +271,8 @@ app.include_router(profile.router)
 # 题库：教师手动出题 + 学生练习（合作者 PR #3）
 app.include_router(questions.router)
 app.include_router(practice.router)
+app.include_router(study.router)
+app.include_router(academic.router)
 # 题库 Scope B：主观题（填空/解答）教师批改
 app.include_router(grading.router)
 # 管理员端：平台治理 / 用户管理 / 课程治理 / 资源管理 / 系统监控 / 审计日志
@@ -220,6 +283,10 @@ app.include_router(admin_fusion.router)
 
 @app.get("/")
 async def root():
+    # 单端口对外部署时根路径直接给前端页面；未启用时保持原来的 JSON 问候。
+    if _FRONTEND_DIST is not None:
+        return FileResponse(_FRONTEND_DIST / "index.html",
+                            headers={"Cache-Control": "no-cache"})
     return {
         "message": f"欢迎使用{settings.PROJECT_NAME}",
         "version": settings.VERSION
@@ -234,21 +301,24 @@ async def health_check():
     单次请求会到 4 秒；前端健康检查只等 3 秒，会被误判为「服务不可用」。
     依赖状态请访问 /health/deps（readiness，允许慢）。
     """
+    if getattr(app.state, "learning_demo", False):
+        return {"status": "ok", "mode": "learning_demo"}
     return {"status": "ok"}
 
 
 @app.get("/health/deps")
-async def health_dependencies():
-    """依赖检查（readiness）：SQLite 与 Neo4j 的真实连通状态，允许较慢。
+def health_dependencies():
+    """依赖检查（readiness）：关系库与 Neo4j 的真实连通状态，允许较慢。
 
     运维/管理端使用；前端登录页不使用该接口，避免 Neo4j 故障拖慢登录页。
     """
-    deps = {"sqlite": "ok", "neo4j": "ok"}
+    backend = "mysql" if dialect.is_mysql() else "sqlite"
+    deps = {backend: "ok", "neo4j": "ok"}
     try:
         sql_db.ping()
     except Exception as exc:  # noqa: BLE001
-        _logger.warning("健康检查：SQLite 不可用：%s", exc)
-        deps["sqlite"] = "error"
+        _logger.warning("健康检查：%s 不可用：%s", backend, exc)
+        deps[backend] = "error"
     try:
         db.query("RETURN 1 AS ok")
     except Exception as exc:  # noqa: BLE001
@@ -258,3 +328,42 @@ async def health_dependencies():
         "status": "ok" if all(v == "ok" for v in deps.values()) else "degraded",
         "dependencies": deps,
     }
+
+
+# ---- 前端静态资源与 SPA 回退（仅在设置了 FRONTEND_DIST 时注册）----
+# 注册顺序很重要：必须放在所有 API、/health、/docs 路由之后。Starlette 按注册顺序
+# 匹配，兜底路由放最后才不会吞掉上面的接口。
+if _FRONTEND_DIST is not None:
+    # Windows 注册表把 .mjs 记为 text/plain，而 Starlette 的 StaticFiles 直接沿用
+    # mimetypes 的探测结果。PDF.js 的 worker 是 .mjs，浏览器对 module worker 做
+    # 严格 MIME 校验，text/plain 会被拒绝执行 → 对外模式下（后端托管 dist）PDF
+    # 一律打不开（"Setting up fake worker failed"）。开发模式由 Vite 提供资源，
+    # 所以只在 --public / 内网穿透部署时暴露。先 init() 再 add_type：反过来会被
+    # 一次惰性 init 读取注册表后的值覆盖回去。
+    mimetypes.init()
+    mimetypes.add_type("text/javascript", ".mjs")
+
+    _assets_dir = _FRONTEND_DIST / "assets"
+    if _assets_dir.is_dir():
+        # Vite 产物文件名带内容哈希，可放心长缓存
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)),
+                  name="frontend-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_frontend(full_path: str):
+        """前端静态文件 + Vue Router（history 模式）的 SPA 回退。
+
+        `/api`、`/health`、`/docs` 前缀未命中具体路由时必须返回 404，不能回退成
+        index.html——否则前端 axios 会把 HTML 当 JSON 解析，报错完全无法定位。
+        """
+        if (full_path == "health" or full_path.startswith("health/")
+                or full_path.startswith(("api/", "docs", "redoc", "openapi.json"))):
+            raise HTTPException(status_code=404, detail="Not Found")
+        # 目录穿越防护：解析后必须仍位于 dist 内（如 /../../backend/.env）
+        target = (_FRONTEND_DIST / full_path).resolve()
+        if full_path and target.is_file() and target.is_relative_to(_FRONTEND_DIST):
+            return FileResponse(target)
+        # history 模式：/login、/courses/1 刷新时磁盘上无对应文件，交给前端路由接管
+        return FileResponse(_FRONTEND_DIST / "index.html",
+                            headers={"Cache-Control": "no-cache"})
+

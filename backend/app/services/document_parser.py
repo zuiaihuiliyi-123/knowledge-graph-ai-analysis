@@ -2,10 +2,20 @@
 文档解析服务：支持 PDF（pdfplumber）/ TXT / DOCX / Markdown
 对齐规划文档 5.2：解析 + 文本预处理（清洗、章节切分、过滤过短块）
 """
+import asyncio
 import os
 from typing import List
 
 from ..utils.text_processor import clean_text, split_by_chapter
+
+
+def _parse_blocking(file_path: str) -> str:
+    """在线程中执行 DocumentParser.parse。
+
+    parse 声明为 async，但内部是同步文件/PDF 读取；在事件循环里直接 await 会
+    阻塞所有其他请求，故放进线程并各自跑一个临时事件循环。
+    """
+    return asyncio.run(DocumentParser.parse(file_path))
 
 
 class DocumentParser:
@@ -13,6 +23,11 @@ class DocumentParser:
 
     # 支持的文件扩展名
     SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".md", ".docx"}
+
+    @staticmethod
+    async def parse_threaded(file_path: str) -> str:
+        """在独立线程中解析文档（async 端点/服务的统一入口，不阻塞事件循环）。"""
+        return await asyncio.to_thread(_parse_blocking, file_path)
 
     @staticmethod
     async def parse(file_path: str) -> str:

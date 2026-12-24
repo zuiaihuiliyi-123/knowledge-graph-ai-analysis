@@ -372,6 +372,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
           return
         } else if (ev.event === 'error') {
           bubble.errDetail = ev.data?.message || ''
+          bubble.errorMessage = bubble.errDetail
           bubble.streaming = false
           if (received) {
             // 已经吐出一部分正文：保留它并说明中断，不要用错误框把半成品吞掉
@@ -384,7 +385,11 @@ export const useAiChatStore = defineStore('aiChat', () => {
         }
       }
       // 流正常结束但没等到 done（后端被中断等）：已收到的内容照样给用户
-      bubble.content = received || '（无回答）'
+      if (!received) {
+        bubble.error = true
+        bubble.errorMessage = '问答连接中断，请重试'
+      }
+      bubble.content = received
       bubble.streaming = false
       if (received) bubble.note = '回答可能未完整（连接中断）'
     } catch (e) {
@@ -428,7 +433,8 @@ export const useAiChatStore = defineStore('aiChat', () => {
         bubble.content = res.answer || '（无回答）'
         bubble.sources = (res.sources || []).map(normalizeSource).slice(0, MAX_SOURCE_PER_MSG)
         bubble.retrievalMode = res.retrieval_mode || ''
-        bubble.error = isLlmError(res.answer)
+        bubble.error = !!res.error || isLlmError(res.answer)
+        if (bubble.error) bubble.errorMessage = res.answer
         bubble.streaming = false
       } catch (e2) {
         if (mySeq !== seq) return

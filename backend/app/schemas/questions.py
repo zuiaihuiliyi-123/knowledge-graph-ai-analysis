@@ -1,6 +1,19 @@
 """题库请求模型（题目 CRUD / 自动标注 / 导入）。"""
 
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class QuestionDraft(BaseModel):
+    course_id: int = Field(gt=0)
+    kp_id: str | None = Field(default=None, min_length=1, max_length=128)
+    document_id: int | None = Field(default=None, gt=0)
+    material: str = Field(default="", max_length=3000)
+    instruction: str = Field(default="", max_length=300)
+    avoid: list[str] = Field(default_factory=list, max_length=20)
+    q_type: Literal["SINGLE", "MULTI", "JUDGE", "FILL", "ESSAY"]
+    difficulty: int = Field(ge=1, le=5)
 
 
 class QuestionCreate(BaseModel):
@@ -51,6 +64,7 @@ class ImportPreviewRequest(BaseModel):
 
 
 class ImportCommitRequest(BaseModel):
+    source: Literal["RULE", "LLM"] = "RULE"
     course_id: str
     document_id: str
     items: list                        # 预览里（可能被教师编辑过的）题目条目

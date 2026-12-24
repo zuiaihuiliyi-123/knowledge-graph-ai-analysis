@@ -35,7 +35,7 @@ class RecommendRequest(BaseModel):
 
 
 @router.post("/recommend")
-async def recommend_next(request: RecommendRequest, current_user: dict = Depends(get_current_user)):
+def recommend_next(request: RecommendRequest, current_user: dict = Depends(get_current_user)):
     """
     根据已掌握知识，推荐下一步学习内容（Phase 8B：按 course_id + document_id 隔离；
     课程中心改造：未传 course_id 时收敛为「我的课程」范围）
@@ -56,7 +56,7 @@ async def recommend_next(request: RecommendRequest, current_user: dict = Depends
 
 
 @router.post("/path-to-target")
-async def path_to_target(request: TargetPathRequest, current_user: dict = Depends(get_current_user)):
+def path_to_target(request: TargetPathRequest, current_user: dict = Depends(get_current_user)):
     """
     生成到达目标知识点的学习路径；无先修路径时降级返回目标点 + 相关概念
     """
@@ -81,7 +81,7 @@ async def path_to_target(request: TargetPathRequest, current_user: dict = Depend
 
 
 @router.get("/prerequisites/{knowledge_name}")
-async def get_prerequisites(knowledge_name: str, course_id: str = None, document_id: str = None,
+def get_prerequisites(knowledge_name: str, course_id: str = None, document_id: str = None,
                             current_user: dict = Depends(get_current_user)):
     """
     获取某个知识点的所有前置知识

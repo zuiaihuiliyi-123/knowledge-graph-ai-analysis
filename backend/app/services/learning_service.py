@@ -3,11 +3,16 @@
 Phase 2 从 api/learning.py 下沉：权限校验、Neo4j 知识点存在性校验与 SQLite
 读写统一放在服务层，路由只做参数解析与响应包装。
 """
+import logging
 from datetime import datetime
+
+from neo4j.exceptions import ServiceUnavailable, SessionExpired
 
 from ..core.database import db
 from ..core.permissions import Permissions
 from ..core.sql_database import sql_db
+
+logger = logging.getLogger(__name__)
 
 # 状态取值（对齐 sql_database 的 RECORD_STATUS）
 VALID_STATUS = {"MASTERED", "LEARNING", "RECOMMENDED"}
@@ -126,62 +131,44 @@ class LearningService:
         user_id = current_user["user_id"]
 
         if course_id is not None and course_id != "":
-            cid_check = _coerce_int(course_id)
-            if cid_check is None:
+            cid = _coerce_int(course_id)
+            if cid is None:
                 return LearningService._fail(4001, "参数错误：course_id 必须为整数")
-            perm = Permissions.require_course_content(cid_check, current_user)
+            perm = Permissions.require_course_content(cid, current_user)
             if not perm["ok"]:
                 return LearningService._fail(perm["code"], perm["message"])
 
-        if course_id is not None and course_id != "" \
-                and document_id is not None and document_id != "":
-            cid = _coerce_int(course_id)
-            if cid is None:
-                return LearningService._fail(4001, "参数错误：course_id 必须为整数")
-            did = _coerce_int(document_id)
-            if did is None:
-                return LearningService._fail(4001, "参数错误：document_id 必须为整数")
+            did = None
+            query = "MATCH (n:KnowledgePoint {course_id: $cid}) RETURN count(n) AS cnt"
+            params = {"cid": cid}
+            if document_id not in (None, ""):
+                did = _coerce_int(document_id)
+                if did is None:
+                    return LearningService._fail(4001, "参数错误：document_id 必须为整数")
+                query = ("MATCH (n:KnowledgePoint {course_id: $cid, document_id: $did}) "
+                         "RETURN count(n) AS cnt")
+                params["did"] = did
+
             records = sql_db.list_records_by_user_course(user_id, cid, did)
             mastered = [r for r in records if r["status"] == "MASTERED"]
-            total = db.query(
-                "MATCH (n:KnowledgePoint {course_id: $cid, document_id: $did}) "
-                "RETURN count(n) AS cnt",
-                {"cid": cid, "did": did},
-            )
-            total_nodes = total[0]["cnt"] if total else 0
+            # 续读只需要已标记的知识点。图库离线仍可查记录，未知的分母和进度不能当成零。
+            try:
+                total = db.query(query, params)
+                total_nodes = total[0]["cnt"] if total else 0
+                progress = round(len(mastered) / total_nodes * 100, 1) if total_nodes else 0.0
+            except (ServiceUnavailable, SessionExpired, RuntimeError) as exc:
+                if isinstance(exc, RuntimeError) and not db.circuit_open():
+                    raise
+                logger.warning("图库暂不可用，仅返回学习记录 course_id=%s document_id=%s", cid, did)
+                total_nodes = progress = None
             return LearningService._ok({
                 "course_id": cid,
                 "document_id": did,
+                "graph_available": total_nodes is not None,
                 "total_nodes": total_nodes,
                 "mastered_count": len(mastered),
                 "mastered_kp_ids": [r["kp_id"] for r in mastered],
-                "progress": round(len(mastered) / total_nodes * 100, 1) if total_nodes else 0.0,
-                "records": records,
-            })
-
-        # 只指定课程、未指定文档：返回**课程级**进度。
-        # 调用方（学生端概览 / 学习路径）只拿到 course_id 时，契约里应当有
-        # mastered_kp_ids；旧实现落到最下面的「全部课程」分支，返回的是
-        # {courses: [...]}，调用方读 progress.mastered_kp_ids 得到 undefined，
-        # 已掌握标记被当成空集合。这里补齐课程级口径（与文档级同名字段）。
-        if course_id is not None and course_id != "":
-            cid = _coerce_int(course_id)
-            if cid is None:
-                return LearningService._fail(4001, "参数错误：course_id 必须为整数")
-            records = sql_db.list_records_by_user_course(user_id, cid)
-            mastered = [r for r in records if r["status"] == "MASTERED"]
-            total = db.query(
-                "MATCH (n:KnowledgePoint {course_id: $cid}) RETURN count(n) AS cnt",
-                {"cid": cid},
-            )
-            total_nodes = total[0]["cnt"] if total else 0
-            return LearningService._ok({
-                "course_id": cid,
-                "document_id": None,
-                "total_nodes": total_nodes,
-                "mastered_count": len(mastered),
-                "mastered_kp_ids": [r["kp_id"] for r in mastered],
-                "progress": round(len(mastered) / total_nodes * 100, 1) if total_nodes else 0.0,
+                "progress": progress,
                 "records": records,
             })
 

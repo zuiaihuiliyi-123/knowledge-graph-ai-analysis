@@ -84,7 +84,8 @@ async def load_chunks(course_id, document_id) -> tuple:
             f"上传目录 {settings.UPLOAD_DIR} 下未找到 doc_id={document_id} 的文件）"
         )
     try:
-        text = await DocumentParser.parse(path)
+        # parse 内部是同步文件/PDF 读取，直接 await 会阻塞事件循环（scan 在 async 端点里）
+        text = await DocumentParser.parse_threaded(path)
     except Exception as e:  # noqa: BLE001
         _logger.warning("重建上下文：解析文档失败 doc_id=%s: %s", document_id, e)
         return None, f"文档解析失败: {type(e).__name__}"

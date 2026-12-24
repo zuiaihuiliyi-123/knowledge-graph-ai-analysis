@@ -22,7 +22,7 @@ def _coerce_int(value):
 
 
 @router.get("/students/progress")
-async def get_students_progress(
+def get_students_progress(
     course_id: str = Query(..., description="课程 ID"),
     current_user: dict = Depends(require_teacher),
 ):

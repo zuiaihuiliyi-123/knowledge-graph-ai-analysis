@@ -1,5 +1,6 @@
 """课程 CRUD、加课码与可访问范围。"""
 
+from .. import dialect
 from ..connection import _now
 
 class CoursesMixin:
@@ -12,23 +13,33 @@ class CoursesMixin:
                       course_code: str = None, description: str = None,
                       join_code: str = None, join_mode: str = "approval",
                       organization: str = None, category: str = None,
-                      cover: str = None, is_public: int = 1) -> int:
+                      cover: str = None, is_public: int = 1,
+                      tenant_id: int = None) -> int:
         """新建课程（课程中心改造新增 join_code / join_mode / 组织 / 分类 / 封面 / 是否公开）。
 
         前 4 个参数保持原有位置与默认值不变，历史调用方无需改动。
+        tenant_id 走末尾可选参数，服务层负责用当前用户租户或默认租户。
         """
         return self._execute(
             "INSERT INTO t_course "
             "(course_name, teacher_id, course_code, description, join_code, join_mode, "
-            " organization, category, cover, is_public) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " organization, category, cover, is_public, tenant_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (course_name, teacher_id, course_code, description, join_code, join_mode,
-             organization, category, cover, is_public),
+             organization, category, cover, is_public, tenant_id),
         )
 
 
     def get_course(self, course_id: int) -> dict:
         return self._query_one("SELECT * FROM t_course WHERE course_id = ?", (course_id,))
+
+
+    def update_course_tenant(self, course_id: int, tenant_id) -> int:
+        """课程转移后同步租户归属（平台管理员跨租户转移时使用）。"""
+        return self._execute(
+            "UPDATE t_course SET tenant_id = ? WHERE course_id = ?",
+            (tenant_id, course_id),
+        )
 
 
     def list_courses(self) -> list:
@@ -53,7 +64,8 @@ class CoursesMixin:
                           category: str = None, is_public: int = None,
                           join_mode: str = None,
                           course_ids: list = None,
-                          exclude_course_ids: list = None):
+                          exclude_course_ids: list = None,
+                          tenant_id: int = None):
         """分页查询课程（LEFT JOIN 教师表取教师名），返回 (total, rows)。
 
         课程中心改造新增过滤条件：
@@ -67,6 +79,9 @@ class CoursesMixin:
             return 0, []
 
         where, params = [], []
+        if tenant_id is not None:
+            where.append("c.tenant_id = ?")
+            params.append(tenant_id)
         if teacher_id is not None:
             where.append("c.teacher_id = ?")
             params.append(teacher_id)
@@ -146,6 +161,10 @@ class CoursesMixin:
         """
         doc_count = self.count_documents_by_course(course_id)
         with self._connect() as conn:
+            # 与向量批量写入按同一顺序锁定文档，防止清理完成后插入迟到的向量。
+            if dialect.is_mysql():
+                conn.execute("SELECT doc_id FROM t_document WHERE course_id=? FOR UPDATE",
+                             (course_id,)).fetchall()
             conn.execute("DELETE FROM t_kp_embedding WHERE course_id = ?", (course_id,))
             # Scope C：题目向量与知识点文本缓存同样无外键，需显式清理（否则留孤儿）
             # 按 course_id **直删**（而非「题号子查询」）：题号子查询漏掉孤儿行
@@ -189,6 +208,8 @@ class CoursesMixin:
             conn.execute("DELETE FROM t_document WHERE course_id = ?", (course_id,))
             conn.execute("DELETE FROM t_course WHERE course_id = ?", (course_id,))
             conn.commit()
+        from ...services.vector_index import vector_index
+        vector_index.invalidate(course_id=course_id)
         return doc_count
 
 
@@ -203,25 +224,36 @@ class CoursesMixin:
             return cur.rowcount
 
 
-    def list_accessible_course_ids(self, user_id: int, role: str) -> list:
+    def list_accessible_course_ids(self, user_id: int, role: str,
+                                   tenant_id: int = None) -> list:
         """该用户可读的课程 id 列表：教师=自己创建的 + 被邀请协作的；学生=已通过审核的成员课程。
 
         供 Permissions 计算「未指定课程时」的读作用域，以及数据总览/问答的范围收敛。
+        tenant_id 非空时两条分支都加租户过滤；NULL（平台管理员）表示不限。
         """
         if role == "teacher":
-            rows = self._query(
-                "SELECT course_id FROM t_course WHERE teacher_id = ? "
-                "UNION "
-                "SELECT course_id FROM t_course_member "
-                "WHERE user_id = ? AND status = 'approved'",
-                (user_id, user_id),
-            )
+            own_sql = ("SELECT course_id FROM t_course "
+                       "WHERE teacher_id = ?")
+            own_params = [user_id]
+            mem_sql = ("SELECT m.course_id FROM t_course_member m "
+                       "JOIN t_course c ON c.course_id = m.course_id "
+                       "WHERE m.user_id = ? AND m.status = 'approved'")
+            mem_params = [user_id]
+            if tenant_id is not None:
+                own_sql += " AND tenant_id = ?"
+                own_params.append(tenant_id)
+                mem_sql += " AND c.tenant_id = ?"
+                mem_params.append(tenant_id)
+            rows = self._query(f"{own_sql} UNION {mem_sql}", tuple(own_params + mem_params))
         else:
-            rows = self._query(
-                "SELECT course_id FROM t_course_member "
-                "WHERE user_id = ? AND status = 'approved'",
-                (user_id,),
-            )
+            sql = ("SELECT m.course_id FROM t_course_member m "
+                   "JOIN t_course c ON c.course_id = m.course_id "
+                   "WHERE m.user_id = ? AND m.status = 'approved'")
+            params = [user_id]
+            if tenant_id is not None:
+                sql += " AND c.tenant_id = ?"
+                params.append(tenant_id)
+            rows = self._query(sql, tuple(params))
         return [r["course_id"] for r in rows]
 
 

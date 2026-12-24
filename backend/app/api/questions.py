@@ -22,8 +22,13 @@ from fastapi import APIRouter, Depends, Query
 
 from ..core.dependencies import require_teacher
 from ..core.response import success, error
-from ..services.question_service import QuestionService
+from ..core.config import settings
+from ..core.ai_gateway import AIRequestError
+from ..core.usage import UsageLimitExceeded
+from ..services import question_draft
+from ..services.question_service import QuestionService, _course_for_teacher, _check_document
 from ..schemas.questions import (
+    QuestionDraft,
     QuestionCreate,
     QuestionUpdate,
     QuestionActive,
@@ -48,8 +53,30 @@ def _wrap(result: dict):
     return success(result["data"]) if result["ok"] else error(result["code"], result["message"])
 
 
+@router.post("/draft")
+def draft_question(body: QuestionDraft, current_user: dict = Depends(require_teacher)):
+    """只生成草稿，教师确认保存时仍走原建题校验。"""
+    _, denied = _course_for_teacher(body.course_id, current_user["user_id"])
+    if denied:
+        return _wrap(denied)
+    if body.document_id:
+        _, denied = _check_document(body.course_id, body.document_id)
+        if denied:
+            return _wrap(denied)
+    if not settings.LLM_API_KEY:
+        return error(5001, "尚未配置出题模型")
+    try:
+        return success(question_draft.generate(body, current_user))
+    except (AIRequestError, UsageLimitExceeded):
+        raise
+    except question_draft.DraftError as exc:
+        return error(4009, str(exc))
+    except Exception:
+        return error(5001, "图谱或出题服务暂不可用，请稍后重试")
+
+
 @router.post("")
-async def create_question(body: QuestionCreate, current_user: dict = Depends(require_teacher)):
+def create_question(body: QuestionCreate, current_user: dict = Depends(require_teacher)):
     """新增题目（course_id 必传；document_id 留空表示课程通用题）"""
     cid = _coerce_int(body.course_id)
     if cid is None:
@@ -61,7 +88,7 @@ async def create_question(body: QuestionCreate, current_user: dict = Depends(req
 
 
 @router.get("")
-async def list_questions(
+def list_questions(
     course_id: str = Query(..., description="课程 ID"),
     document_id: str = Query(None, description="文档 ID（可选，含课程通用题）"),
     kp_id: str = Query(None, description="关联知识点 ID（可选）"),
@@ -85,7 +112,7 @@ async def list_questions(
 
 
 @router.get("/stats")
-async def question_stats(course_id: str = Query(..., description="课程 ID"),
+def question_stats(course_id: str = Query(..., description="课程 ID"),
                          current_user: dict = Depends(require_teacher)):
     """题库总览：题量/启用停用/题型分布/作答总数/平均正确率/收藏总数"""
     cid = _coerce_int(course_id)
@@ -95,7 +122,7 @@ async def question_stats(course_id: str = Query(..., description="课程 ID"),
 
 
 @router.get("/favorites")
-async def question_favorites(course_id: str = Query(..., description="课程 ID"),
+def question_favorites(course_id: str = Query(..., description="课程 ID"),
                              question_id: str = Query(None, description="可选：只看某题"),
                              current_user: dict = Depends(require_teacher)):
     """题目收藏情况：哪些学生收藏了哪道题"""
@@ -107,7 +134,7 @@ async def question_favorites(course_id: str = Query(..., description="课程 ID"
 
 
 @router.get("/coverage")
-async def question_coverage(
+def question_coverage(
     course_id: str = Query(..., description="课程 ID"),
     document_id: str = Query(None, description="文档 ID（可选；含课程通用题）"),
     current_user: dict = Depends(require_teacher),
@@ -142,7 +169,7 @@ async def import_preview(body: ImportPreviewRequest,
 
 
 @router.post("/import/commit")
-async def import_commit(body: ImportCommitRequest,
+def import_commit(body: ImportCommitRequest,
                         current_user: dict = Depends(require_teacher)):
     """提交导入：把教师确认/编辑过的题目入库为**停用的暂存题**（`activate=true` 才直接启用）。
 
@@ -152,12 +179,12 @@ async def import_commit(body: ImportCommitRequest,
     if cid is None:
         return error(4001, "参数错误：course_id 必须为整数")
     return _wrap(QuestionService.import_commit(
-        current_user["user_id"], cid, body.document_id, body.items, activate=body.activate,
+        current_user["user_id"], cid, body.document_id, body.items, activate=body.activate, source=body.source,
     ))
 
 
 @router.get("/import/batch/{batch_id}")
-async def import_batch_detail(batch_id: str,
+def import_batch_detail(batch_id: str,
                               current_user: dict = Depends(require_teacher)):
     """导入批次明细（批次信息 + 已入库题目，含答案，教师视角）"""
     return _wrap(QuestionService.import_batch_detail(current_user["user_id"], batch_id))
@@ -189,7 +216,7 @@ async def auto_label_questions(body: AutoLabelRequest,
 
 
 @router.post("/{question_id}/kp-candidates")
-async def question_kp_candidates(question_id: int, body: KpCandidatesRequest,
+def question_kp_candidates(question_id: int, body: KpCandidatesRequest,
                                 current_user: dict = Depends(require_teacher)):
     """单题知识点候选（字面匹配 + 向量召回 + 图谱扩展，融合打分）。
 
@@ -201,13 +228,13 @@ async def question_kp_candidates(question_id: int, body: KpCandidatesRequest,
 
 
 @router.get("/{question_id}")
-async def get_question(question_id: int, current_user: dict = Depends(require_teacher)):
+def get_question(question_id: int, current_user: dict = Depends(require_teacher)):
     """题目详情（教师视角）"""
     return _wrap(QuestionService.get_question(current_user["user_id"], question_id))
 
 
 @router.put("/{question_id}")
-async def update_question(question_id: int, body: QuestionUpdate,
+def update_question(question_id: int, body: QuestionUpdate,
                           current_user: dict = Depends(require_teacher)):
     """修改题目（exclude_unset：未传字段沿用原值；显式传 document_id=null 改为课程通用题）"""
     payload = body.model_dump(exclude_unset=True)
@@ -215,13 +242,13 @@ async def update_question(question_id: int, body: QuestionUpdate,
 
 
 @router.delete("/{question_id}")
-async def delete_question(question_id: int, current_user: dict = Depends(require_teacher)):
+def delete_question(question_id: int, current_user: dict = Depends(require_teacher)):
     """删除题目（已被学生作答过的题目只做软删停用，保护答题记录）"""
     return _wrap(QuestionService.delete_question(current_user["user_id"], question_id))
 
 
 @router.patch("/{question_id}/active")
-async def set_question_active(question_id: int, body: QuestionActive,
+def set_question_active(question_id: int, body: QuestionActive,
                               current_user: dict = Depends(require_teacher)):
     """启用/停用题目（停用 = 移出出题池，不影响历史答题记录）"""
     return _wrap(QuestionService.set_active(current_user["user_id"], question_id, body.is_active))

@@ -40,6 +40,24 @@ ANSWER_GRADE_SOURCE = ("AUTO", "LLM", "TEACHER")
 # 课程治理状态：normal=正常 / hidden=已下架（学生不可见，课程数据保留）/ archived=已归档（冻结）
 COURSE_GOVERNANCE_STATUS = ("normal", "hidden", "archived")
 
+# 教学管理（教务）枚举
+# 作业类型：HOMEWORK=普通课后作业 / EXAM=考试 / QUIZ=限时测验（后两者走考试计时流程）
+TASK_KINDS = ("HOMEWORK", "EXAM", "QUIZ")
+# 作业发布范围：ALL=全体 / CLASS=按班级 / GROUP=按学生分组 / STUDENTS=指定学生
+TASK_SCOPES = ("ALL", "CLASS", "GROUP", "STUDENTS")
+# 章节教学进度状态
+CHAPTER_STATUS = ("NOT_STARTED", "IN_PROGRESS", "COMPLETED")
+# 学生请假申请状态
+LEAVE_STATUS = ("PENDING", "APPROVED", "REJECTED")
+# 在线考试作答状态：作答中 / 已交卷 / 超时自动交卷
+EXAM_ATTEMPT_STATUS = ("IN_PROGRESS", "SUBMITTED", "TIMEOUT")
+# 课堂签到状态
+ATTENDANCE_STATUS = ("PRESENT", "LATE", "LEAVE", "ABSENT")
+# 课堂互动类型：投票 / 简答
+INTERACTION_KINDS = ("POLL", "SHORT")
+# 教学资源形态：文件 / 外部链接
+RESOURCE_KINDS = ("FILE", "LINK")
+
 # 「课程对学生可见（可发现 / 可申请 / 可用加课码加入）」的**唯一**定义。
 #
 # 课程状态是两个正交维度，必须同时成立才算可见：
@@ -76,6 +94,11 @@ ADMIN_ACTIONS = (
     "user.role_change",        # 修改角色
     "user.reset_password",     # 重置密码
     "user.delete",             # 删除用户
+    "user.tenant_change",      # 调整用户所属租户
+    "tenant.create",           # 新建租户
+    "tenant.enable",           # 启用租户
+    "tenant.disable",          # 停用租户
+    "course.tenant_change",    # 调整课程所属租户
     "course.hide",             # 平台下架（改治理状态，不动业务状态）
     "course.restore",          # 撤销下架
     "course.archive",          # 归档课程
@@ -698,4 +721,378 @@ _SCHEMA_SQL = [
     """,
     "CREATE INDEX IF NOT EXISTS idx_ti_code ON t_teacher_invite_code(code);",
     "CREATE INDEX IF NOT EXISTS idx_ti_status ON t_teacher_invite_code(status);",
+
+    # 租户（组织/学校）。t_user / t_course 的 tenant_id 由 _migrate_tenancy() 补列，
+    # 不写进各自的 CREATE TABLE，避免新库与旧库结构分叉。
+    """
+    CREATE TABLE IF NOT EXISTS tenants (
+        tenant_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+        code        TEXT NOT NULL UNIQUE,
+        name        TEXT NOT NULL,
+        status      INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
+        created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    )
+    """,
+
+    # AI 用量账本（LLM / Embedding 真实计费口径）。
+    # 只记录、不做硬配额：reported=0 表示上游未返回 usage（不是真实的 0 token）。
+    # 不建外键：用户/课程删除后历史账本仍需保留用于成本分析。
+    """
+    CREATE TABLE IF NOT EXISTS t_ai_usage (
+        usage_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id         INTEGER,
+        user_id           INTEGER,
+        course_id         INTEGER,
+        document_id       INTEGER,
+        operation         TEXT NOT NULL,
+        provider          TEXT NOT NULL,
+        model             TEXT,
+        prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens      INTEGER NOT NULL DEFAULT 0,
+        request_count     INTEGER NOT NULL DEFAULT 1,
+        reported          INTEGER NOT NULL DEFAULT 1,
+        source            TEXT,
+        created_at        TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ai_usage_user_time ON t_ai_usage(user_id, created_at);",
+    "CREATE INDEX IF NOT EXISTS idx_ai_usage_course_time ON t_ai_usage(course_id, created_at);",
+    "CREATE INDEX IF NOT EXISTS idx_ai_usage_op_time ON t_ai_usage(operation, created_at);",
+    "CREATE INDEX IF NOT EXISTS idx_ai_usage_tenant_time ON t_ai_usage(tenant_id, created_at);",
+
+    # 课后练习引用现有题库。课程、题目或作答删除时，同时清理对应关联。
+    """
+    CREATE TABLE IF NOT EXISTS t_study_task (
+        task_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        due_ts INTEGER NOT NULL,
+        created_by INTEGER NOT NULL,
+        question_count INTEGER NOT NULL,
+        withdrawn INTEGER NOT NULL DEFAULT 0,
+        -- 教学管理扩展（旧库由 _migrate_academic 补列）：
+        kind         TEXT NOT NULL DEFAULT 'HOMEWORK',   -- HOMEWORK / EXAM / QUIZ
+        start_ts     INTEGER,                            -- 考试/测验开放开始时间（秒）
+        duration_min INTEGER,                            -- 考试/测验限时（分钟）
+        allow_late   INTEGER NOT NULL DEFAULT 0,         -- 是否允许截止后补交
+        late_due_ts  INTEGER,                            -- 补交最晚截止时间（秒；空=due_ts+7天）
+        target_scope TEXT NOT NULL DEFAULT 'ALL',        -- ALL / CLASS / GROUP / STUDENTS
+        target_ids   TEXT,                               -- 发布范围 id 列表（JSON 文本）
+        chapter_id   INTEGER,                            -- 关联章节（可选）
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_study_task_course ON t_study_task(course_id, due_ts);",
+    """
+    CREATE TABLE IF NOT EXISTS t_study_task_item (
+        task_id INTEGER NOT NULL,
+        question_id INTEGER NOT NULL,
+        sort_no INTEGER NOT NULL,
+        PRIMARY KEY (task_id, question_id),
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE,
+        FOREIGN KEY (question_id) REFERENCES t_question(question_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_task_item_question ON t_study_task_item(question_id);",
+    """
+    CREATE TABLE IF NOT EXISTS t_study_task_answer (
+        task_id INTEGER NOT NULL,
+        question_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        record_id INTEGER NOT NULL UNIQUE,
+        late INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (task_id, question_id, user_id),
+        FOREIGN KEY (task_id, question_id) REFERENCES t_study_task_item(task_id, question_id) ON DELETE CASCADE,
+        FOREIGN KEY (record_id) REFERENCES t_answer_record(record_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_task_paper (
+        task_id INTEGER NOT NULL,
+        question_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL,
+        document_id INTEGER,
+        kp_id TEXT,
+        stem TEXT NOT NULL,
+        q_type TEXT NOT NULL,
+        difficulty INTEGER,
+        options TEXT,
+        answer TEXT,
+        analysis TEXT,
+        PRIMARY KEY (task_id, question_id),
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_task_student (
+        task_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        username TEXT,
+        display_name TEXT,
+        student_no TEXT,
+        due_ts INTEGER,
+        reminded INTEGER NOT NULL DEFAULT 0,
+        seen INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (task_id, user_id),
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_task_return (
+        record_id INTEGER PRIMARY KEY,
+        task_id INTEGER NOT NULL,
+        teacher_id INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        returned_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_grade_event (
+        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        record_id INTEGER NOT NULL,
+        teacher_id INTEGER NOT NULL,
+        old_score REAL,
+        new_score REAL NOT NULL,
+        old_comment TEXT,
+        new_comment TEXT,
+        reason TEXT,
+        changed_at TEXT NOT NULL,
+        FOREIGN KEY (record_id) REFERENCES t_answer_record(record_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_grade_plan (
+        course_id INTEGER NOT NULL,
+        term TEXT NOT NULL,
+        weights TEXT NOT NULL,
+        PRIMARY KEY (course_id, term),
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+
+    """
+    CREATE TABLE IF NOT EXISTS t_announcement (
+        announcement_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        author_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_ts INTEGER NOT NULL,
+        withdrawn INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS t_message_read (
+        user_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL,
+        message_key TEXT NOT NULL,
+        PRIMARY KEY (user_id, course_id, message_key),
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES t_user(user_id) ON DELETE CASCADE
+    )
+    """,
+
+    # ==================== 教学管理与教务业务（成员 C） ====================
+
+    # 学期：按租户维护；同一租户内当前学期只有一个（由应用层保证）
+    """
+    CREATE TABLE IF NOT EXISTS t_term (
+        term_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tenant_id INTEGER NOT NULL DEFAULT 1,
+        name TEXT NOT NULL,
+        start_date TEXT,
+        end_date TEXT,
+        is_current INTEGER NOT NULL DEFAULT 0,
+        created_by INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        UNIQUE (tenant_id, name)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_term_tenant ON t_term(tenant_id);",
+
+    # 班级：课程下的行政/教学班（一个学生在一门课内最多归属一个班级，由应用层保证）
+    """
+    CREATE TABLE IF NOT EXISTS t_class (
+        class_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        UNIQUE (course_id, name),
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_class_course ON t_class(course_id);",
+    """
+    CREATE TABLE IF NOT EXISTS t_class_member (
+        class_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        added_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        PRIMARY KEY (class_id, user_id),
+        FOREIGN KEY (class_id) REFERENCES t_class(class_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_class_member_user ON t_class_member(user_id);",
+
+    # 学生分组：课程内可复用的自定义分组（作业按分组发布）
+    """
+    CREATE TABLE IF NOT EXISTS t_study_group (
+        group_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        created_by INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        UNIQUE (course_id, name),
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_study_group_course ON t_study_group(course_id);",
+    """
+    CREATE TABLE IF NOT EXISTS t_study_group_member (
+        group_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        added_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        PRIMARY KEY (group_id, user_id),
+        FOREIGN KEY (group_id) REFERENCES t_study_group(group_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_study_group_member_user ON t_study_group_member(user_id);",
+
+    # 课程章节与教学进度
+    """
+    CREATE TABLE IF NOT EXISTS t_chapter (
+        chapter_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT,
+        sort_no INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'NOT_STARTED',
+        progress INTEGER NOT NULL DEFAULT 0,
+        planned_date TEXT,
+        completed_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_chapter_course ON t_chapter(course_id, sort_no);",
+
+    # 教学资源：课件/教案/视频等文件或外部链接
+    """
+    CREATE TABLE IF NOT EXISTS t_teaching_resource (
+        resource_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        chapter_id INTEGER,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT '其他',
+        kind TEXT NOT NULL DEFAULT 'FILE',
+        file_name TEXT,
+        file_path TEXT,
+        file_size INTEGER NOT NULL DEFAULT 0,
+        url TEXT,
+        description TEXT,
+        uploader_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_resource_course ON t_teaching_resource(course_id, chapter_id);",
+
+    # 学生请假/补交申请（审批通过后写入 t_task_student.due_ts 作为该生特殊截止时间）
+    """
+    CREATE TABLE IF NOT EXISTS t_task_leave (
+        leave_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        requested_due_ts INTEGER,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        approved_due_ts INTEGER,
+        reviewer_id INTEGER,
+        review_note TEXT,
+        reviewed_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_task_leave_task ON t_task_leave(task_id, user_id);",
+
+    # 在线考试/限时测验：每个学生一次作答机会，deadline_ts = min(开始+duration, 任务截止)
+    """
+    CREATE TABLE IF NOT EXISTS t_exam_attempt (
+        attempt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        deadline_ts INTEGER NOT NULL,
+        submitted_at INTEGER,
+        status TEXT NOT NULL DEFAULT 'IN_PROGRESS',
+        score REAL,
+        UNIQUE (task_id, user_id),
+        FOREIGN KEY (task_id) REFERENCES t_study_task(task_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_exam_attempt_task ON t_exam_attempt(task_id, status);",
+
+    # 课堂签到：一次签到活动 + 学生签到记录
+    """
+    CREATE TABLE IF NOT EXISTS t_attendance_session (
+        session_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        code TEXT NOT NULL,
+        opened_by INTEGER NOT NULL,
+        start_ts INTEGER NOT NULL,
+        end_ts INTEGER NOT NULL,
+        closed_at INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_attendance_course ON t_attendance_session(course_id, start_ts);",
+    "CREATE INDEX IF NOT EXISTS idx_attendance_code ON t_attendance_session(code);",
+    """
+    CREATE TABLE IF NOT EXISTS t_attendance_record (
+        session_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PRESENT',
+        signed_at INTEGER,
+        note TEXT,
+        PRIMARY KEY (session_id, user_id),
+        FOREIGN KEY (session_id) REFERENCES t_attendance_session(session_id) ON DELETE CASCADE
+    )
+    """,
+
+    # 课堂互动：投票 / 简答
+    """
+    CREATE TABLE IF NOT EXISTS t_interaction (
+        interaction_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'POLL',
+        title TEXT NOT NULL,
+        options TEXT,
+        created_by INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        closed_at INTEGER,
+        FOREIGN KEY (course_id) REFERENCES t_course(course_id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_interaction_course ON t_interaction(course_id, created_at);",
+    """
+    CREATE TABLE IF NOT EXISTS t_interaction_response (
+        interaction_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        answer TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        PRIMARY KEY (interaction_id, user_id),
+        FOREIGN KEY (interaction_id) REFERENCES t_interaction(interaction_id) ON DELETE CASCADE
+    )
+    """,
 ]

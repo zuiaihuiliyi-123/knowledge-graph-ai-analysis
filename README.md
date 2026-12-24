@@ -6,7 +6,8 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3.5-42b883?logo=vuedotjs&logoColor=white)
 ![Neo4j](https://img.shields.io/badge/Neo4j-5.x-008CC1?logo=neo4j&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-3-003B57?logo=sqlite&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-8.0.16+-4479A1?logo=mysql&logoColor=white)
+![Alembic](https://img.shields.io/badge/Alembic-1.20-6BA81E?logoColor=white)
 
 ## 项目简介
 
@@ -45,7 +46,7 @@
 ### 管理员端
 
 - **平台治理**：用户管理（启停 / 角色 / 重置密码）、课程治理与转移、资源清理
-- **系统监控**：真实请求量、响应耗时与错误统计；审计日志
+- **系统监控**：真实请求量、响应耗时与错误统计；AI token 用量账本（按场景/用户/课程分组，只记录不估算金额）；审计日志
 - **知识融合**：文档级实体消歧候选扫描、人工审核、应用与撤销
 
 ### 界面与体验
@@ -59,15 +60,15 @@
 
 | 层次 | 技术 |
 |---|---|
-| 后端 | Python 3.12+、FastAPI 0.115、Uvicorn、Pydantic、PyJWT |
+| 后端 | Python 3.12+、FastAPI 0.115、Uvicorn、Pydantic、PyJWT、Alembic（迁移） |
 | 前端 | Vue 3.5、Vite 7、Pinia、Vue Router、Element Plus、Tailwind CSS 4 |
 | 图谱可视化 | AntV G6 5、ECharts 5 |
 | 图数据库 | Neo4j（`KnowledgePoint` 节点 + 英文关系类型，`neo4j` 驱动 5.27） |
-| 关系型数据库 | SQLite（`backend/data/app.db`，手写 SQL，无 ORM） |
+| 关系型数据库 | MySQL 8.0.16+（默认，手写 SQL、无 ORM，Alembic 管理表结构）；SQLite 可零安装回退 |
 | LLM | DeepSeek `deepseek-chat`（OpenAI 兼容接口） |
 | Embedding | SiliconFlow `BAAI/bge-m3`（1024 维，OpenAI 兼容接口） |
 | 文档解析 | PyPDF2、pdfplumber、python-docx |
-| 测试 | 后端自带断言脚本、13 个评测脚本、Playwright 端到端测试 |
+| 测试 | 后端 pytest 套件（243 用例）、自带断言脚本、评测脚本、Playwright 端到端测试 |
 | 工程化 | ruff（后端静态检查）、ESLint（前端）、GitHub Actions CI（静态检查 + 构建） |
 
 > DeepSeek 不提供 embedding 接口，因此向量化单独使用 SiliconFlow；两者均通过 `openai` SDK 的兼容接口调用。
@@ -78,7 +79,7 @@
 flowchart LR
     U[教师 / 学生 / 管理员] --> FE[Vue 3 前端<br/>:5173]
     FE -->|/api、/health 代理| BE[FastAPI 后端<br/>:8000]
-    BE -->|用户 / 课程 / 文档元数据<br/>题库 / 学习记录 / 向量| DB[(SQLite<br/>backend/data/app.db)]
+    BE -->|用户 / 课程 / 文档元数据<br/>题库 / 学习记录 / 向量| DB[(MySQL<br/>默认；SQLite 可回退)]
     BE -->|知识点与关系| NEO[(Neo4j)]
     BE -->|知识抽取 / RAG 生成| LLM[DeepSeek API]
     BE -->|问题与知识点向量化| EMB[SiliconFlow bge-m3]
@@ -91,17 +92,21 @@ flowchart LR
 ├── backend/                     # FastAPI 后端
 │   ├── app/
 │   │   ├── api/                 # 路由层（auth/courses/documents/graph/qa/questions/admin…）
-│   │   ├── core/                # 配置、SQLite/Neo4j 单例、鉴权、权限、存储、监控
+│   │   ├── core/                # 配置、关系库/Neo4j 单例、鉴权、权限、存储、监控
+│   │   ├── db/                  # 连接适配、schema、Alembic 迁移调度
 │   │   ├── services/            # 业务层（抽取、RAG、路径推荐、题库、知识融合…）
 │   │   ├── utils/               # 文本预处理
 │   │   └── main.py              # 应用入口与路由注册
-│   ├── data/                    # app.db / uploads / sample_docs（不入库，首次启动自动创建）
-│   ├── test_*.py                # 74 个端到端验证脚本（自带断言）
-│   ├── eval_*.py                # 13 个评测脚本（抽取准确率、ANN、题库召回…）
+│   ├── data/                    # SQLite 回退库 / uploads / sample_docs（不入库，自动创建）
+│   ├── migrations/              # Alembic 迁移（0001_baseline + 后续 revision）
+│   ├── alembic.ini              # Alembic 配置（URL 由应用注入）
+│   ├── test_*.py                # 端到端验证脚本（自带断言）
+│   ├── eval_*.py                # 评测脚本（抽取准确率、ANN、题库召回…）
 │   ├── eval_data/               # 评测结果 JSON
-│   ├── scripts/                 # 数据准备与迁移脚本
+│   ├── tests/                   # pytest 单元/集成测试（临时 SQLite，隔离）
+│   ├── scripts/                 # 数据准备、迁移、init_db.py 等运维脚本
 │   ├── requirements.txt         # 后端运行依赖（版本精确锁定）
-│   ├── requirements-dev.txt     # 仅开发/CI 用（ruff）
+│   ├── requirements-dev.txt     # 仅开发/CI 用（ruff、pytest 等）
 │   └── .env.example             # 环境变量模板
 ├── frontend-vue/                # Vue 3 前端（当前唯一前端）
 │   ├── src/
@@ -141,17 +146,30 @@ python start.py
 
 - 启动成功后打开 <http://127.0.0.1:5173>；
 - 前后端已在运行时自动复用，只补启动缺失的一端；
-- SQLite 无需准备，后端首次启动会自动建库；
+- 关系型数据库默认 MySQL：库不存在时后端自动建库，表结构由 Alembic 迁移；没有 MySQL 时把 `DB_BACKEND` 改为 `sqlite` 即可零安装运行；
 - Neo4j 可用时脚本会复用/尝试启动本地实例；不可用时仍会启动前后端，只降级图谱相关功能；
 - 环境检查：`python start.py --check`；仅前端/仅后端：`--frontend-only` / `--backend-only`。
 - 手机 / 平板访问：`python start.py --lan`，与电脑连接同一 Wi-Fi 后打开终端打印的 `http://<局域网IP>:5173`（首次可能需在系统防火墙允许 Node.js / Python 入站）。
 
 完整参数与数据库行为见 [docs/一键启动说明.md](docs/一键启动说明.md)。
 
+### 让别人（局域网 / 外网）访问
+
+系统默认只监听本机。要让别人的电脑用浏览器访问，先把前端打包、由后端 8000 端口**同源**提供（只需暴露一个端口）：
+
+```bash
+python start.py --public        # 打包前端 + 启动后端（监听 0.0.0.0:8000）
+```
+
+- **同一局域网**：按终端提示访问 `http://<你的局域网IP>:8000`，并在 Windows 防火墙放行 8000；
+- **外网（无需公网 IP）**：另开终端运行内网穿透客户端，指向 `http://127.0.0.1:8000`（cloudflared / cpolar / natapp / frp 等）；
+- 隧道选型、云服务器长期部署与公网暴露前的安全检查清单见 [docs/外网访问指南.md](docs/外网访问指南.md)。
+
 ### 环境要求
 
 - Python 3.12+（3.13 也可用；requirements 已按版本选择 numpy）
 - Node.js 20.19+ 或 22.12+（Vite 7 要求）
+- MySQL 8.0.16+（默认关系库；库会自动创建。没有 MySQL 时可用 `DB_BACKEND=sqlite` 回退）
 - 本地或远程 Neo4j 5.x 及以上实例（无需 APOC 插件，启动后由后端幂等初始化约束）
 
 ### 手动启动：1. 启动后端
@@ -172,8 +190,24 @@ python -m uvicorn app.main:app --reload
 
 - 接口文档：<http://localhost:8000/docs>
 - 健康检查：`curl http://localhost:8000/health` → `{"status":"ok"}`（只表示进程存活，不查库，避免图库故障拖慢登录页）
-- 依赖检查：`curl http://localhost:8000/health/deps` → SQLite / Neo4j 的真实连通状态（允许较慢，供运维使用；依赖不可用时返回 `status=degraded` 而非 500）
-- SQLite 表结构在首次启动时自动创建（`sql_db.init_tables()`），**克隆仓库后无需准备任何数据库文件**
+- 依赖检查：`curl http://localhost:8000/health/deps` → 关系型数据库（MySQL / SQLite）/ Neo4j 的真实连通状态（允许较慢，供运维使用；依赖不可用时返回 `status=degraded` 而非 500）
+- 表结构在首次启动时自动初始化（`sql_db.init_tables()`：MySQL 自动建库 + Alembic `upgrade head`，SQLite 自动建文件），**克隆仓库后无需手工建库建表**
+
+### 数据库初始化与迁移（可选，后端启动会自动做）
+
+默认关系库是 MySQL：库不存在时后端会 `CREATE DATABASE IF NOT EXISTS`，表结构由 **Alembic** 迁移。需要手动初始化或核对版本时：
+
+```bash
+cd backend
+python scripts/init_db.py --check     # 只读：库是否存在 / 当前 schema 版本
+python scripts/init_db.py             # 备份(SQLite) + 建库 + 迁移 + 引导账号
+python -m alembic current             # 当前 revision（新库为 0001_baseline）
+python -m alembic revision -m "说明"  # 新增 schema 变更（无 ORM，需手写）
+```
+
+- 旧库（有业务表但无 `alembic_version`）会在启动时先跑一次旧迁移对齐结构，再自动 `stamp` 到基线；不会重建或清空数据。
+- 没有 MySQL 时：`.env` 设 `DB_BACKEND=sqlite`，改用零安装的 SQLite 文件库。
+- MySQL 模式下的启动自动文件备份不生效，正式备份用 `mysqldump kgqa > backup.sql`。
 
 ### 手动启动：2. 启动前端
 
@@ -211,7 +245,9 @@ npm run build      # 输出 dist/
 | `LLM_API_KEY` / `LLM_API_BASE` / `LLM_MODEL` | DeepSeek 抽取与问答生成 |
 | `EMBEDDING_API_KEY` / `EMBEDDING_API_BASE` / `EMBEDDING_MODEL` | SiliconFlow `BAAI/bge-m3` 向量化；未配置时 RAG 退回关键词检索 |
 | `NEO4J_URI` / `NEO4J_USER` / `NEO4J_PASSWORD` | Neo4j 连接。**代码里没有任何默认口令**，缺 `NEO4J_PASSWORD` 时图谱相关接口走降级路径并在启动日志告警 |
-| `SQLITE_DB_PATH` | SQLite 路径，默认 `./data/app.db`（相对 `backend/`）。**建议指向仓库外**（如 `../../kg-data/app.db`）：历史提交曾跟踪过该文件，`git switch/checkout` 会静默覆盖被忽略的同名文件（详见 `docs/问题修复记录.md` 第 7 条） |
+| `DB_BACKEND` | `mysql`（默认）/ `sqlite`。MySQL 模式会自动建库并执行 Alembic 迁移 |
+| `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` | MySQL 连接（默认 `127.0.0.1:3306`、`kgqa`）。要求 MySQL ≥ 8.0.16；账号需有建库/建表权限 |
+| `SQLITE_DB_PATH` | SQLite 路径（`DB_BACKEND=sqlite` 时生效），默认 `./data/app.db`（相对 `backend/`）。**建议指向仓库外**（如 `../../kg-data/app.db`）：历史提交曾跟踪过该文件，`git switch/checkout` 会静默覆盖被忽略的同名文件（详见 `docs/问题修复记录.md` 第 7 条） |
 | `UPLOAD_DIR` | 课程文档上传目录 |
 | `SECRET_KEY` | JWT 签名密钥，长度 ≥ 32。未配置时回落到本地随机密钥文件 `backend/data/.secret_key`（不纳入版本库），**删除它会让所有已登录 token 失效** |
 | `SECRET_KEY_FILE` | 可选，本地随机密钥文件的位置 |
@@ -225,14 +261,19 @@ npm run build      # 输出 dist/
 
 ## 数据存储
 
-系统使用 **SQLite + Neo4j 双存储**：
+系统使用 **关系型数据库 + Neo4j**：
 
 | 存储 | 内容 |
 |---|---|
-| **SQLite**（`backend/data/app.db`） | 用户、课程、课程成员、邀请、文档元数据、题库、作答与批改、学习记录、收藏、个人资料，以及知识点 / 题目向量 |
+| **MySQL**（默认；`DB_BACKEND=sqlite` 时可回退到 `backend/data/app.db`） | 用户、课程、课程成员、邀请、文档元数据、题库、作答与批改、学习记录、收藏、个人资料，以及知识点 / 题目向量 |
 | **Neo4j** | `KnowledgePoint` 节点及其关系。MERGE 键为 `(course_id, document_id, name)`；关系类型为英文 Cypher 类型（`PRECEDES` / `CONTAINS` / `RELATED_TO` / `APPLIES_TO`），中文名存于 `relation_type` 属性 |
 
-两者之间没有分布式事务，删除课程 / 文档时需要在两侧显式级联清理。`app.db` 与上传文件均不纳入版本库。
+关系库的表结构由 **Alembic** 管理：`0001_baseline`（当前结构基线）→ `0002_ai_usage`（AI 用量账本）→ `0003_tenants`（多租户）。新变更在 `versions/` 下追加 revision；旧库（有业务表但无 `alembic_version`）会在启动时先跑一次旧的幂等迁移对齐结构，再自动 `stamp` 到最新版本。
+
+- **多租户 MVP**：`tenants` 表 + `t_user.tenant_id` / `t_course.tenant_id`；跨租户的课程详情、公开课发现、加课码/申请/邀请一律拒绝。平台管理员 `tenant_id=NULL` 可跨租户治理。管理端「租户管理」页支持新建/启停租户、调整用户与课程归属；**停用租户后该租户账号立即无法登录，已登录会话在下一次请求被拒绝**，默认租户 1 禁止停用。管理端全平台查询仍是明确的 MVP 例外。
+- **AI 用量账本**：`t_ai_usage` 记录每条真实 LLM / Embedding 调用的 token（含 user/course/document/operation/source；上游未返回 usage 时 `reported=0`，不伪造 0）。
+
+两者之间没有分布式事务，删除课程 / 文档时需要在两侧显式级联清理。SQLite 库文件与上传文件均不纳入版本库。
 
 > ⚠️ **权限与文件保护的两条约定**（阶段 0/1 建立，改动部署方式时注意）：
 > 1. **SQLite 库建议放在仓库外**（`SQLITE_DB_PATH=../../kg-data/app.db`）。历史提交曾跟踪过
@@ -250,7 +291,7 @@ npm run build      # 输出 dist/
 3. 每个分块输出实体 / 关系 JSON，经去重、非法端点过滤后写入 Neo4j
 4. 抽取提示词中注入学科分类树与关系模式（本体约束抽取）
 
-在四个真实课程章节（105,578 字符 / 189 实体 / 214 关系）上的关系主指标 F1 为 **0.8663 / 0.9079 / 0.8785 / 0.9153，均值 0.8920**，高于赛题 70% 验收线。完整方法与原始数据见 [知识抽取准确率测试报告](docs/知识抽取准确率测试报告.md)。
+在四个真实课程章节（105,578 字符 / 189 实体 / 214 关系）上的关系主指标 F1 为 **0.8663 / 0.9079 / 0.8785 / 0.9153，均值 0.8920**，高于赛题 70% 验收线。完整方法与原始数据见 [知识抽取准确率测试报告](docs/知识抽取准确率测试报告.md)。六文档答辩版扩展到 **6 章 / 3 门课程 / 5 轮 / 人工抽样 / PDF 独立验证**：**v1.9.1 本体扩展版**关系 F1 均值 **0.8263**、人工抽样 **100%**（95% CI 下界 96.3%），见 [知识抽取准确率测试报告（六文档答辩版）](docs/知识抽取准确率测试报告_六文档答辩版.md)；**v1.8 原 Prompt 无偏复测**整体 F1 **0.7168 / pooled 0.7635**，D1–D4 达标、D5/D6 未达标，见 [六文档 v1.8 复测](docs/知识抽取准确率测试报告_六文档_v1.8.md)。
 
 ### RAG 问答
 
@@ -305,8 +346,10 @@ npm run build
 | [需求分析质量验证报告](docs/需求分析质量验证报告.md) | 需求文档质量评分、追溯覆盖、缺陷清单与放行条件 |
 | [系统使用说明文档](docs/系统使用说明文档.md) | 三种角色的操作流程 |
 | [交付说明](docs/交付说明.md) | 环境依赖、启动、数据与测试账号 |
-| [数据库设计](docs/数据库设计.md) | SQLite 表结构与 Neo4j 图模型 |
+| [数据库设计](docs/数据库设计.md) | 关系型表（MySQL 默认 / SQLite 回退）、Alembic 迁移机制与 Neo4j 图模型 |
 | [知识抽取准确率测试报告](docs/知识抽取准确率测试报告.md) | 四章基线 / 归因 / 迭代 / 复测全流程 |
+| [知识抽取准确率测试报告（六文档答辩版）](docs/知识抽取准确率测试报告_六文档答辩版.md) | v1.9.1 本体扩展：六章 / 三课程 / 5 轮 / 人工抽样 / PDF 独立验证；含评委问答 |
+| [知识抽取准确率测试报告（六文档 v1.8 复测）](docs/知识抽取准确率测试报告_六文档_v1.8.md) | v1.8 原 Prompt 无偏复测：整体 0.7168 / pooled 0.7635，D5/D6 未达标 |
 | [提示词工程完整记录](docs/提示词工程完整记录.md) | 抽取与问答提示词迭代过程 |
 | [问答测试集](docs/问答测试集.md) | 21 题 RAG 测试用例与结果 |
 | [题库功能说明](docs/题库功能说明.md) | 组题、导入、判分与作用域 |

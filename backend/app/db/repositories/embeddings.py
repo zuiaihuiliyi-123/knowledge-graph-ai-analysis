@@ -1,6 +1,7 @@
 """知识点/题目向量与 BLOB 序列化。"""
 
 import json
+from .. import dialect
 from ..connection import (_now, _vec_to_blob)
 
 class EmbeddingsMixin:
@@ -18,7 +19,10 @@ class EmbeddingsMixin:
         model：生成该向量的 embedding 模型名。写入方必须传当前配置值；
         留空表示未知（兼容旧调用方），`ensure_index` 会把 NULL 视为过期并重建。
         """
-        return self._execute(
+        return self._execute(self._KP_UPSERT, (course_id, document_id, kp_id, json.dumps(embedding),
+                                              _vec_to_blob(embedding), model, _now()))
+
+    _KP_UPSERT = (
             "INSERT INTO t_kp_embedding "
             "(course_id, document_id, kp_id, embedding, embedding_blob, model, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?) "
@@ -26,10 +30,26 @@ class EmbeddingsMixin:
             "document_id = excluded.document_id, "
             "embedding = excluded.embedding, embedding_blob = excluded.embedding_blob, "
             "model = excluded.model, "
-            "updated_at = excluded.updated_at",
-            (course_id, document_id, kp_id, json.dumps(embedding),
-             _vec_to_blob(embedding), model, _now()),
-        )
+            "updated_at = excluded.updated_at")
+
+    def save_document_vectors(self, course_id, document_id, pairs, model, *, replace=False):
+        """外部请求结束后再锁定文档并批量写入，避免删除后被迟到的请求写回。"""
+        rows = [(course_id, document_id, kp, json.dumps(vec), _vec_to_blob(vec), model, _now())
+                for kp, vec in pairs]
+        if not rows:
+            raise ValueError("向量结果为空")
+        with self._connect() as conn:
+            if not dialect.is_mysql():
+                conn.execute("BEGIN IMMEDIATE")
+            query = "SELECT doc_id FROM t_document WHERE course_id=? AND doc_id=?"
+            if dialect.is_mysql():
+                query += " FOR UPDATE"
+            if document_id is not None and not conn.execute(query, (course_id, document_id)).fetchone():
+                raise ValueError("文档已删除或不属于当前课程")
+            if replace:
+                self.delete_embeddings_by_document(course_id, document_id, conn=conn)
+            conn.executemany(self._KP_UPSERT, rows)
+            conn.commit()
 
 
     def get_embeddings_by_document(self, course_id: int, document_id) -> list:
@@ -47,6 +67,14 @@ class EmbeddingsMixin:
             result.append({"kp_id": r["kp_id"], "embedding": vec})
         return result
 
+
+    def indexed_document_ids(self, course_id):
+        """只返回现存文档，避免课程提问对每份文档分别查一次索引。"""
+        rows = self._query(
+            "SELECT DISTINCT d.doc_id FROM t_document d JOIN t_kp_embedding e "
+            "ON d.course_id=e.course_id AND d.doc_id=e.document_id WHERE d.course_id=?",
+            (course_id,))
+        return [row["doc_id"] for row in rows]
 
     def get_embedding_kp_ids(self, course_id: int, document_id) -> set:
         """该文档已存向量的 kp_id 集合（向量索引新鲜度比对专用）。
@@ -79,12 +107,15 @@ class EmbeddingsMixin:
         return {r["model"] for r in rows}
 
 
-    def delete_kp_embeddings(self, course_id: int, document_id, kp_ids) -> int:
+    def delete_kp_embeddings(self, course_id: int, document_id, kp_ids,
+                             conn=None) -> int:
         """按 kp_id 精确删除向量行，返回删除条数（增量同步专用）。
 
         为什么需要它：`delete_embeddings_by_document` 是「整篇清空再重建」；
         教师只改/删一两个知识点、或融合 apply/revoke 只让少数节点进出时，
         整篇重建会重新调用一次外部 embedding API（69 条向量 ≈ 一次真实计费请求）。
+
+        conn 传入时只用不提交，供调用方把「删向量 + 同步 t_kp_text」并入同一事务。
         """
         ids = [str(k) for k in (kp_ids or []) if k]
         if not ids:
@@ -92,8 +123,11 @@ class EmbeddingsMixin:
         placeholders = ",".join("?" * len(ids))
         sql = ("DELETE FROM t_kp_embedding "
                f"WHERE course_id = ? AND document_id = ? AND kp_id IN ({placeholders})")
+        params = (course_id, document_id, *ids)
+        if conn is not None:
+            return conn.execute(sql, params).rowcount
         with self._connect() as c:
-            cur = c.execute(sql, (course_id, document_id, *ids))
+            cur = c.execute(sql, params)
             c.commit()
             return cur.rowcount
 

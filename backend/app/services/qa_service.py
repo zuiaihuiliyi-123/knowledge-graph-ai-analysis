@@ -11,15 +11,18 @@
 import asyncio
 import logging
 import math
+import re
 import threading
 from typing import List
 
 from openai import OpenAI
 
+from ..core.ai_gateway import AIGateway, classify_ai_error
 from ..core.config import settings
 from ..core.database import db
 from ..core.metrics import track_llm_call
 from ..core.sql_database import sql_db
+from ..core.usage import UsageLimitExceeded, current_usage, record_usage
 from .embedding import EmbeddingClient, KnowledgeEmbedder
 from .fusion.rag_bridge import RagFusionView
 from .vector_index import vector_index
@@ -120,6 +123,26 @@ def _drain_task_exception(task) -> None:
         pass
 
 
+def _concept(question):
+    """去掉常见问句外壳，保留 C++、B+ 树等概念名中的符号。"""
+    text = question.strip().strip("？?！!。 ").strip()
+    text = re.sub(r"^请问[，, ]*", "", text)
+    text = re.sub(r"^请?(?:什么是|何为|解释一下|解释|介绍一下|介绍)\s*", "", text)
+    text = re.sub(r"(?:是什么|是什么意思|的定义|的含义|指什么|怎么理解)$", "", text)
+    return text.strip(" “ ”‘’《》「」") or question.strip()
+
+
+def _ai_message(exc):
+    if isinstance(exc, UsageLimitExceeded):
+        return str(exc)
+    err = classify_ai_error(exc)
+    if err.kind == "timeout":
+        return "问答服务响应超时，请稍后重试或缩短问题。"
+    if err.kind in ("network", "rate_limit", "service_unavailable"):
+        return f"{err}，请稍后重试。" if err.kind != "rate_limit" else str(err)
+    return "抱歉，问答服务暂时不可用，请稍后重试。"
+
+
 class QAService:
     """智能问答服务"""
 
@@ -127,9 +150,15 @@ class QAService:
         self.client = OpenAI(
             api_key=settings.LLM_API_KEY,
             base_url=settings.LLM_API_BASE,
+            max_retries=0,
         )
         self.embedder = EmbeddingClient()
         self.indexer = KnowledgeEmbedder()
+
+    @property
+    def ai(self):
+        return AIGateway(
+            self.client, provider="llm", model=settings.LLM_MODEL, operation="qa")
 
     # ---------- 向量检索 ----------
 
@@ -204,6 +233,10 @@ class QAService:
             return []  # 没有课程作用域，无法做有意义的向量检索
 
         try:
+            if did is None:
+                indexed = sql_db.indexed_document_ids(cid)
+                if not indexed:
+                    return []  # 无可比较向量时直接查关键词，避免无效的外部请求。
             q_vec = self.embedder.embed([question])[0]
         except Exception as e:
             # embedding 不可用（未配置 key / 网络异常等）退回关键词检索。
@@ -224,18 +257,13 @@ class QAService:
         if did is not None:
             try:
                 self.indexer.ensure_index(cid, did)
+                _collect(did, vector_index.kp_search(cid, did, q_vec, top_k))
             except Exception as e:
                 _logger.warning("文档向量索引同步失败 cid=%s did=%s: %s",
                                 cid, did, e, exc_info=True)
                 return []
-            _collect(did, vector_index.kp_search(cid, did, q_vec, top_k))
         else:
-            for doc in sql_db.list_documents_by_course(cid):
-                doc_id = doc["doc_id"]
-                # 无向量的文档跳过：ensure_index 会为它全量调用 embedding API，
-                # 课程级提问（可能频繁）不该成为隐式计费触发点。
-                if not sql_db.get_embedding_kp_ids(cid, doc_id):
-                    continue
+            for doc_id in indexed:
                 try:
                     self.indexer.ensure_index(cid, doc_id)
                     ranked = vector_index.kp_search(cid, doc_id, q_vec, top_k)
@@ -298,38 +326,40 @@ class QAService:
         """
         cid = _coerce_course_id(course_id)
         did = _coerce_document_id(document_id)
-        keyword = (question or "")[:20]
+        keyword = _concept(question or "")
+        if not keyword:
+            return []
 
         # 未指定课程且用户没有任何可访问课程：直接返回空，避免退化成全库扫描
         if cid is None and allowed_ids is not None and len(allowed_ids) == 0:
             return []
 
-        if cid is not None and did is not None:
-            cypher = """
-            MATCH (n:KnowledgePoint {course_id: $course_id, document_id: $document_id})
-            WHERE n.name CONTAINS $keyword OR n.description CONTAINS $keyword
-            RETURN n LIMIT $top_k
-            """
-            params = {"course_id": cid, "document_id": did, "keyword": keyword, "top_k": top_k}
-        elif cid is not None:
-            cypher = """
-            MATCH (n:KnowledgePoint {course_id: $course_id})
-            WHERE n.name CONTAINS $keyword OR n.description CONTAINS $keyword
-            RETURN n LIMIT $top_k
-            """
-            params = {"course_id": cid, "keyword": keyword, "top_k": top_k}
-        else:
-            cypher = """
-            MATCH (n:KnowledgePoint)
-            WHERE (n.name CONTAINS $keyword OR n.description CONTAINS $keyword)
-            """
-            params = {"keyword": keyword, "top_k": top_k}
-            if allowed_ids is not None:
-                cypher += " AND n.course_id IN $allowed_course_ids\n"
-                params["allowed_course_ids"] = list(allowed_ids)
-            cypher += "RETURN n LIMIT $top_k"
-
+        params = {"keyword": keyword, "top_k": top_k}
+        filters = ["(n.name CONTAINS $keyword OR n.description CONTAINS $keyword)"]
+        if cid is not None:
+            filters.append("n.course_id = $course_id")
+            params["course_id"] = cid
+            if did is not None:
+                filters.append("n.document_id = $document_id")
+                params["document_id"] = did
+        elif allowed_ids is not None:
+            filters.append("n.course_id IN $allowed_course_ids")
+            params["allowed_course_ids"] = list(allowed_ids)
+        # 先排序再截断，保证同名节点优先于描述中提到该词的节点。
+        cypher = ("MATCH (n:KnowledgePoint) WHERE " + " AND ".join(filters)
+                  + " RETURN n ORDER BY n.name = $keyword DESC, "
+                    "n.name CONTAINS $keyword DESC, n.kp_id LIMIT $top_k")
         records = db.query(cypher, params)
+        if did is None or cid is None:
+            # 跨文档时按实际归属读取融合映射，避免引用已折叠的源节点。
+            groups = {}
+            for record in records:
+                n = record["n"]
+                groups.setdefault((n.get("course_id"), n.get("document_id")), []).append(record)
+            result = []
+            for (course, doc), rows in groups.items():
+                result.extend(self._fold_to_root(rows, RagFusionView(course, doc), course, doc))
+            return result[:top_k]
         # 关键词检索会直接命中「已被融合折掉的源节点名」，这里按映射改写为规范节点，
         # 保证问答上下文与图谱上看到的完全一致。
         fusion = RagFusionView(cid, did)
@@ -380,10 +410,23 @@ class QAService:
         前端据此在降级时给出可见提示，避免「回答变差却不报错」。
         """
         nodes = self._vector_search(question, course_id, document_id, top_k)
-        if nodes:
+        if nodes and _coerce_document_id(document_id) is not None:
             return nodes, "vector"
-        nodes = self._keyword_search(question, course_id, document_id, top_k, allowed_ids)
-        return nodes, ("keyword" if nodes else "empty")
+        try:
+            matches = self._keyword_search(question, course_id, document_id, top_k, allowed_ids)
+        except Exception:
+            if not nodes:
+                raise
+            _logger.warning("课程关键词补充检索失败，保留向量结果", exc_info=True)
+            return nodes, "vector"
+        if not nodes:
+            return matches, ("keyword" if matches else "empty")
+        term = _concept(question)
+        priority = [n for n in matches if term == n["name"] or term in n.get("fused_aliases", [])]
+        merged = {}
+        for node in priority + matches[:1] + nodes + matches:
+            merged.setdefault(node["kp_id"], node)
+        return list(merged.values())[:top_k], "vector"
 
     def search_related_knowledge(self, question: str, course_id=None, document_id=None,
                                  top_k: int = 5, allowed_ids: List[int] = None) -> List[str]:
@@ -430,7 +473,7 @@ class QAService:
         # 2. 调用 LLM 生成回答
         try:
             with track_llm_call("qa"):
-                response = self.client.chat.completions.create(
+                response = self.ai.chat(
                     model=settings.LLM_MODEL,
                     messages=[
                         {"role": "system", "content": QA_SYSTEM_PROMPT.format(context=context_text)},
@@ -445,7 +488,8 @@ class QAService:
             # 对外只返回固定文案，避免把上游 API 地址/模型名/服务器路径暴露给终端用户；
             # 完整堆栈只进服务端日志，排查时按时间点检索。
             _logger.exception("问答生成失败：%s", e)
-            answer = "抱歉，问答服务暂时不可用，请稍后重试。"
+            return {"answer": _ai_message(e), "error": True,
+                    "sources": sources, "retrieval_mode": retrieval_mode}
         # retrieval_mode 供前端在「降级为关键词检索」时给出可见提示
         return {"answer": answer, "sources": sources, "retrieval_mode": retrieval_mode}
 
@@ -505,13 +549,15 @@ class QAService:
                 # 事件循环已关闭（服务停止）：没有人再消费了
                 pass
 
-        def _produce() -> None:
+        def _produce(usage_ctx) -> None:
             """后台线程：消费 openai 同步流，逐块投递给事件循环（禁止在此使用 asyncio API）。"""
             stream = None
             finish_reason = None
+            stream_usage = None
+            request_started = False
             try:
                 with track_llm_call("qa_stream"):
-                    stream = self.client.chat.completions.create(
+                    kwargs = dict(
                         model=settings.LLM_MODEL,
                         messages=[
                             {"role": "system",
@@ -523,8 +569,29 @@ class QAService:
                         timeout=settings.QA_TIMEOUT,
                         stream=True,
                     )
+                    if settings.LLM_STREAM_INCLUDE_USAGE:
+                        kwargs["stream_options"] = {"include_usage": True}
+                    try:
+                        stream = self.ai.stream_chat(usage_ctx=usage_ctx, **kwargs)
+                    except Exception as exc:  # noqa: BLE001
+                        detail = str(getattr(exc, "detail", None) or exc).lower()
+                        supported_rejection = (
+                            getattr(exc, "status_code", None) in (400, 422)
+                            or isinstance(exc, TypeError)
+                            or isinstance(getattr(exc, "__cause__", None), TypeError)
+                        )
+                        if "stream_options" not in kwargs or not (
+                                supported_rejection and "stream_options" in detail):
+                            raise
+                        # 仅对明确的参数兼容错误回退；鉴权/限流不额外放大请求。
+                        _logger.warning("上游不支持 stream_options，回退无 usage 的流式请求: %s", exc)
+                        kwargs.pop("stream_options", None)
+                        stream = self.ai.stream_chat(usage_ctx=usage_ctx, **kwargs)
+                    request_started = True
                     holder["stream"] = stream
                     for chunk in stream:
+                        if getattr(chunk, "usage", None) is not None:
+                            stream_usage = chunk.usage
                         if stop.is_set():
                             break
                         choices = getattr(chunk, "choices", None) or []
@@ -538,11 +605,23 @@ class QAService:
                 _emit("done", finish_reason)
             except Exception as e:  # noqa: BLE001 - 流式失败必须变成 error 事件，不能吞
                 _logger.warning("流式问答失败: %s", e)
-                _emit("error", str(e))
+                safe_message = _ai_message(e)
+                _emit("error", safe_message)
             finally:
+                # 建流失败的各次请求已由网关记录；限额预检拒绝不属于外部请求。
+                if request_started:
+                    record_usage(
+                        "llm", stream_usage, operation="qa_stream",
+                        model=settings.LLM_MODEL,
+                        reported=1 if stream_usage is not None else 0,
+                        ctx=usage_ctx,
+                    )
                 _close_quietly(stream)
 
-        threading.Thread(target=_produce, daemon=True, name="qa-stream").start()
+        # 新线程不会自动继承 contextvars：在启动前取一次请求上下文
+        usage_ctx = current_usage()
+        threading.Thread(target=_produce, args=(usage_ctx,),
+                         daemon=True, name="qa-stream").start()
 
         parts: List[str] = []
         try:
@@ -568,7 +647,7 @@ class QAService:
                     # 与同步路径一致的口径：明确报错、绝不伪造答案；
                     # partial 让前端能把已经生成的半截正文保留下来
                     yield {"event": "error",
-                           "data": {"message": "抱歉，问答服务暂时不可用，请稍后重试。",
+                           "data": {"message": payload,
                                     "partial": "".join(parts).strip()}}
                     return
         finally:

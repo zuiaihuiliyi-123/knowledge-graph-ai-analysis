@@ -180,10 +180,14 @@
           />
           <el-button :icon="Refresh" @click="refreshAll()">刷新</el-button>
           <el-button type="primary" :icon="Plus" @click="openQuestionForm(null)">新增题目</el-button>
+          <el-button type="primary" plain :icon="MagicStick" @click="draftOpen = true">AI 智能出题</el-button>
           <el-button :icon="MagicStick" @click="autoLabelVisible = true">批量自动标注</el-button>
           <el-button :icon="Upload" @click="importVisible = true">从文档导入</el-button>
           <el-button :icon="Star" @click="favoritesVisible = true">题目收藏情况</el-button>
         </div>
+
+        <StudyTaskPublisher v-if="active" :key="courseId" :course-id="courseId"
+          :course-name="courseName" :rows="selectedRows" @published="clearSelection" />
 
         <!-- 批量操作条：勾选后出现 -->
         <div v-if="selectedRows.length" class="batch-bar">
@@ -298,6 +302,7 @@
     <!-- 新增 / 编辑题目（含单题自动标注候选） -->
     <QuestionFormDialog
       v-model="formVisible"
+      :course-id="courseId"
       :question="editingQuestion"
       :preset="formPreset"
       :documents="documents"
@@ -305,6 +310,9 @@
       :saving="formSaving"
       @submit="saveQuestion"
     />
+
+    <DraftStudio v-if="draftOpen" :key="courseId" :course-id="String(courseId)" :documents="documents"
+      :initial-doc="String(questionDocFilter || '')" @close="draftOpen = false" @saved="refreshAll()" />
 
     <!-- 批量自动标注 -->
     <AutoLabelDialog
@@ -337,7 +345,9 @@ import { computed, ref, toRef, watch } from 'vue'
 import {
   Collection, Aim, WarningFilled, CircleCheckFilled, Files, Refresh, Plus, MagicStick, Upload, Star, Search,
 } from '@element-plus/icons-vue'
+import StudyTaskPublisher from './StudyTaskPublisher.vue'
 import TeacherCoursePicker from './TeacherCoursePicker.vue'
+import DraftStudio from './DraftStudio.vue'
 import QuestionFormDialog from './QuestionFormDialog.vue'
 import AutoLabelDialog from './AutoLabelDialog.vue'
 import QuestionImportDialog from './QuestionImportDialog.vue'
@@ -398,6 +408,7 @@ const {
 })
 
 // ---------------- 批量选择 ----------------
+const draftOpen = ref(false)
 const tableRef = ref(null)
 const selectedRows = ref([])
 const isMobile = useMediaQuery('(max-width: 900px)')

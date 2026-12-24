@@ -4,6 +4,8 @@ from pydantic import BaseModel
 
 
 class GradeRequest(BaseModel):
+    task_id: int | None = None
+    reason: str | None = None
     score: float
     comment: str | None = None
 

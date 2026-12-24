@@ -104,63 +104,9 @@
 
               <div class="practice-stem">{{ currentPracticeQuestion.stem }}</div>
 
-              <!-- 单选 -->
-              <el-radio-group
-                v-if="currentPracticeQuestion.q_type === 'SINGLE'"
+              <QuestionAnswerFields
                 v-model="practiceAnswers[currentPracticeQuestion.question_id]"
-                class="practice-options"
-                :disabled="!!practiceResults[currentPracticeQuestion.question_id]"
-              >
-                <el-radio v-for="o in currentPracticeQuestion.options" :key="o.key" :value="o.key" class="practice-option">
-                  {{ o.key }}. {{ o.text }}
-                </el-radio>
-              </el-radio-group>
-
-              <!-- 多选 -->
-              <el-checkbox-group
-                v-else-if="currentPracticeQuestion.q_type === 'MULTI'"
-                v-model="practiceAnswers[currentPracticeQuestion.question_id]"
-                class="practice-options"
-                :disabled="!!practiceResults[currentPracticeQuestion.question_id]"
-              >
-                <el-checkbox v-for="o in currentPracticeQuestion.options" :key="o.key" :value="o.key" class="practice-option">
-                  {{ o.key }}. {{ o.text }}
-                </el-checkbox>
-              </el-checkbox-group>
-
-              <!-- 判断 -->
-              <el-radio-group
-                v-else-if="currentPracticeQuestion.q_type === 'JUDGE'"
-                v-model="practiceAnswers[currentPracticeQuestion.question_id]"
-                class="practice-options"
-                :disabled="!!practiceResults[currentPracticeQuestion.question_id]"
-              >
-                <el-radio value="true" class="practice-option">正确</el-radio>
-                <el-radio value="false" class="practice-option">错误</el-radio>
-              </el-radio-group>
-
-              <!-- 填空（多空输入；提交后进入教师批改队列，批改前不下发参考答案） -->
-              <div v-else-if="currentPracticeQuestion.q_type === 'FILL'" class="practice-blanks">
-                <div v-for="b in currentPracticeQuestion.options" :key="b.key" class="practice-blank-row">
-                  <span class="practice-blank-label">{{ b.label }}</span>
-                  <el-input
-                    v-model="practiceAnswers[currentPracticeQuestion.question_id][b.key]"
-                    class="practice-blank-input"
-                    :placeholder="b.hint || '填写答案'"
-                    :disabled="!!practiceResults[currentPracticeQuestion.question_id]"
-                  />
-                </div>
-              </div>
-
-              <!-- 解答（教师批改后给分） -->
-              <el-input
-                v-else
-                v-model="practiceAnswers[currentPracticeQuestion.question_id]"
-                type="textarea"
-                :rows="5"
-                maxlength="4000"
-                show-word-limit
-                placeholder="请写出你的解答过程（提交后由教师批改）"
+                :question="currentPracticeQuestion"
                 :disabled="!!practiceResults[currentPracticeQuestion.question_id]"
               />
 
@@ -383,6 +329,7 @@ import { ElMessage } from 'element-plus'
 import {
   DataAnalysis, EditPen, MagicStick, Opportunity, Refresh, Star, StarFilled, Tickets, WarningFilled,
 } from '@element-plus/icons-vue'
+import QuestionAnswerFields from './QuestionAnswerFields.vue'
 import { useStudentPractice } from '../../composables/student/useStudentPractice'
 
 const props = defineProps({
@@ -562,28 +509,6 @@ function viewPracticeKp(q) {
   margin-bottom: 14px;
   white-space: pre-wrap;
 }
-.practice-options {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-}
-/* 选项整行可点，长选项自动换行 */
-.practice-option {
-  display: flex;
-  align-items: center;
-  height: auto;
-  padding: 8px 12px;
-  margin-right: 0 !important;
-  border: 1px solid var(--border-light, #ebeef5);
-  border-radius: 8px;
-  white-space: normal;
-  line-height: 1.6;
-}
-.practice-option.is-checked {
-  border-color: #4f6ef7;
-  background: rgba(64, 158, 255, 0.06);
-}
 .practice-result {
   margin-top: 16px;
   padding: 12px 14px;
@@ -599,24 +524,6 @@ function viewPracticeKp(q) {
 .practice-result.pending {
   border-left-color: #e6a23c;
   background: rgba(230, 162, 60, 0.08);
-}
-/* 填空题：多空输入 */
-.practice-blanks {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: 100%;
-}
-.practice-blank-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.practice-blank-label {
-  flex: 0 0 auto;
-  min-width: 56px;
-  color: var(--text-secondary);
-  font-size: 13px;
 }
 .practice-result-head {
   display: flex;
@@ -655,16 +562,6 @@ function viewPracticeKp(q) {
 }
 .practice-kpi:hover { transform: translateY(-2px); }
 .practice-kpi-value { color: var(--brand-600); font-family: var(--font-family-number); }
-.practice-option {
-  border-radius: var(--radius-sm);
-  transition: all .18s;
-  cursor: pointer;
-}
-.practice-option:hover { border-color: var(--brand-300); background: var(--brand-50); }
-.practice-option.is-checked {
-  border-color: var(--brand-500);
-  background: rgba(79, 110, 247, .07);
-}
 .practice-result {
   border-radius: var(--radius-sm);
   border-left-width: 4px;
@@ -676,12 +573,7 @@ function viewPracticeKp(q) {
   background: rgba(244, 88, 122, .08);
 }
 
-/* ===== 答题输入 / 操作区：桌面铺满可用宽度，窄屏自然换行 ===== */
-.practice-blank-input {
-  flex: 1;
-  min-width: 0;
-  max-width: 560px;
-}
+/* ===== 答题操作区：按钮间距 ===== */
 .practice-actions .el-button {
   margin-left: 0;
 }
@@ -796,8 +688,6 @@ function viewPracticeKp(q) {
   }
   .practice-head-actions { width: 100%; }
   .practice-head-actions .el-button { flex: 1; margin-left: 0; }
-  .practice-blank-row { gap: 8px; }
-  .practice-blank-input { max-width: none; }
   .practice-actions { flex-wrap: wrap; }
   .practice-actions .el-button { flex: 1 1 auto; min-height: 40px; }
   .record-card { padding: 12px; }
