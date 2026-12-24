@@ -49,10 +49,10 @@ curl http://localhost:8000/health
 
 | 类型 | 位置 | 说明 |
 |---|---|---|
-| 自动化测试套件 | `backend/tests/` | pytest（单元 + 集成 + 方言/缓存层），**零外部依赖、不碰真实库**，`cd backend && python -m pytest tests -q`（379 用例约 160s） |
+| 自动化测试套件 | `backend/tests/` | pytest（单元 + 集成 + 方言/缓存层），**零外部依赖、不碰真实库**，`cd backend && python -m pytest tests -q`（383 用例约 2–3 分钟） |
 | 端到端验证脚本 | `backend/test_*.py` | 自带断言、输出 `通过 N/M`，直接 `python test_xxx.py` 运行。多数会**真写 app.db 与 Neo4j 并自清** |
 | 评测脚本 | `backend/eval_*.py` | 知识抽取准确率 / ANN 对比 / 布隆过滤器等，只读，结果落 `backend/eval_data/*.json` |
-| 前端 e2e | `frontend-vue/tests/*.spec.ts` | Playwright，14 个 spec |
+| 前端 e2e | `frontend-vue/tests/*.spec.ts` | Playwright，19 个 spec |
 | 静态检查 | `pyproject.toml` + `frontend-vue/eslint.config.js` | `ruff check .`（Pyflakes + 语法错误）与 `npm run lint`（ESLint error 级） |
 | CI | `.github/workflows/ci.yml` | 后端 ruff + `import app.main` 冒烟；前端 lint + `vite build`。不连 Neo4j / LLM |
 
