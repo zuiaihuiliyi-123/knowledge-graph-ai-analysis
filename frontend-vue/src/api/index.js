@@ -461,6 +461,110 @@ export const api = {
   adminUsage: (params = {}) => request.get('/api/v1/admin/usage', { params }),
   /** 审计日志查询 */
   adminAuditLogs: (params = {}) => request.get('/api/v1/admin/audit-logs', { params }),
+
+  // ---- 教学管理与教务（成员 C）----
+  academicOverview: (cid) => request.get(`/api/v1/academic/courses/${cid}/overview`),
+  listTerms: () => request.get('/api/v1/academic/terms'),
+  createTerm: (data) => request.post('/api/v1/academic/terms', data),
+  updateTerm: (id, data) => request.put(`/api/v1/academic/terms/${id}`, data),
+  setCurrentTerm: (id) => request.post(`/api/v1/academic/terms/${id}/current`),
+  deleteTerm: (id) => request.delete(`/api/v1/academic/terms/${id}`),
+  setCourseTerm: (cid, termId) =>
+    request.put(`/api/v1/academic/courses/${cid}/term`, { term_id: termId }),
+  archiveCourse: (cid) => request.post(`/api/v1/academic/courses/${cid}/archive`),
+  unarchiveCourse: (cid) => request.post(`/api/v1/academic/courses/${cid}/unarchive`),
+
+  // 班级 / 名单 / 分组
+  listClasses: (cid) => request.get(`/api/v1/academic/courses/${cid}/classes`),
+  createClass: (cid, data) => request.post(`/api/v1/academic/courses/${cid}/classes`, data),
+  updateClass: (id, data) => request.put(`/api/v1/academic/classes/${id}`, data),
+  deleteClass: (id) => request.delete(`/api/v1/academic/classes/${id}`),
+  assignClassMembers: (id, userIds) =>
+    request.post(`/api/v1/academic/classes/${id}/members`, { user_ids: userIds }),
+  removeClassMember: (id, userId) =>
+    request.delete(`/api/v1/academic/classes/${id}/members/${userId}`),
+  getRoster: (cid, params = {}) =>
+    request.get(`/api/v1/academic/courses/${cid}/roster`, { params }),
+  rosterTemplate: (cid) =>
+    request.get(`/api/v1/academic/courses/${cid}/roster/template`, { responseType: 'blob' }),
+  exportRoster: (cid) =>
+    request.get(`/api/v1/academic/courses/${cid}/roster/export`, { responseType: 'blob' }),
+  importRoster: (cid, formData) =>
+    request.post(`/api/v1/academic/courses/${cid}/roster/import`, formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }),
+  listGroups: (cid) => request.get(`/api/v1/academic/courses/${cid}/groups`),
+  createGroup: (cid, data) => request.post(`/api/v1/academic/courses/${cid}/groups`, data),
+  renameGroup: (id, name) => request.put(`/api/v1/academic/groups/${id}`, { name }),
+  deleteGroup: (id) => request.delete(`/api/v1/academic/groups/${id}`),
+  setGroupMembers: (id, userIds) =>
+    request.put(`/api/v1/academic/groups/${id}/members`, { user_ids: userIds }),
+
+  // 章节与教学进度
+  listChapters: (cid) => request.get(`/api/v1/academic/courses/${cid}/chapters`),
+  createChapter: (cid, data) => request.post(`/api/v1/academic/courses/${cid}/chapters`, data),
+  updateChapter: (id, data) => request.put(`/api/v1/academic/chapters/${id}`, data),
+  deleteChapter: (id) => request.delete(`/api/v1/academic/chapters/${id}`),
+  reorderChapters: (cid, ids) =>
+    request.post(`/api/v1/academic/courses/${cid}/chapters/reorder`, { chapter_ids: ids }),
+
+  // 补交 / 请假 / 特殊截止时间
+  setLatePolicy: (cid, tid, data) =>
+    request.post(`/api/v1/academic/courses/${cid}/tasks/${tid}/late-policy`, data),
+  setTaskDeadlines: (cid, tid, data) =>
+    request.post(`/api/v1/academic/courses/${cid}/tasks/${tid}/deadlines`, data),
+  applyLeave: (cid, tid, data) =>
+    request.post(`/api/v1/academic/courses/${cid}/tasks/${tid}/leave`, data),
+  listLeaves: (cid, params = {}) =>
+    request.get(`/api/v1/academic/courses/${cid}/leaves`, { params }),
+  myLeaves: (courseId) =>
+    request.get('/api/v1/academic/my-leaves', { params: { course_id: courseId || undefined } }),
+  reviewLeave: (id, data) => request.post(`/api/v1/academic/leaves/${id}/review`, data),
+
+  // 在线考试与限时测验
+  publishExam: (cid, data) => request.post(`/api/v1/academic/courses/${cid}/exams`, data),
+  listExams: (cid) => request.get(`/api/v1/academic/courses/${cid}/exams`),
+  examDetail: (cid, tid) => request.get(`/api/v1/academic/courses/${cid}/exams/${tid}`),
+  myExams: () => request.get('/api/v1/academic/my-exams'),
+  startExam: (cid, tid) => request.post(`/api/v1/academic/courses/${cid}/exams/${tid}/start`),
+  submitExamAnswer: (cid, tid, data) =>
+    request.post(`/api/v1/academic/courses/${cid}/exams/${tid}/submit`, data),
+  finishExam: (cid, tid) => request.post(`/api/v1/academic/courses/${cid}/exams/${tid}/finish`),
+
+  // 组卷与题库 Excel 批量导入
+  generatePaper: (cid, data) => request.post(`/api/v1/academic/courses/${cid}/papers/generate`, data),
+  questionTemplate: (cid) =>
+    request.get(`/api/v1/academic/courses/${cid}/questions/template`, { responseType: 'blob' }),
+  importQuestionsExcel: (cid, formData) =>
+    request.post(`/api/v1/academic/courses/${cid}/questions/import`, formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }),
+
+  // 教学资源
+  listResources: (cid, params = {}) =>
+    request.get(`/api/v1/academic/courses/${cid}/resources`, { params }),
+  addResourceLink: (cid, data) =>
+    request.post(`/api/v1/academic/courses/${cid}/resources/link`, data),
+  uploadResource: (cid, formData) =>
+    request.post(`/api/v1/academic/courses/${cid}/resources/upload`, formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }),
+  deleteResource: (id) => request.delete(`/api/v1/academic/resources/${id}`),
+  downloadResource: (id) =>
+    request.get(`/api/v1/academic/resources/${id}/download`, { responseType: 'blob' }),
+
+  // 课堂签到与课堂互动
+  createAttendance: (cid, data) => request.post(`/api/v1/academic/courses/${cid}/attendance`, data),
+  listAttendance: (cid) => request.get(`/api/v1/academic/courses/${cid}/attendance`),
+  attendanceDetail: (id) => request.get(`/api/v1/academic/attendance/${id}`),
+  closeAttendance: (id) => request.post(`/api/v1/academic/attendance/${id}/close`),
+  markAttendance: (id, data) => request.post(`/api/v1/academic/attendance/${id}/mark`, data),
+  signAttendance: (data) => request.post('/api/v1/academic/attendance/sign', data),
+  myAttendance: () => request.get('/api/v1/academic/my-attendance'),
+  createInteraction: (cid, data) =>
+    request.post(`/api/v1/academic/courses/${cid}/interactions`, data),
+  listInteractions: (cid) => request.get(`/api/v1/academic/courses/${cid}/interactions`),
+  respondInteraction: (id, answer) =>
+    request.post(`/api/v1/academic/interactions/${id}/respond`, { answer }),
+  closeInteraction: (id) => request.post(`/api/v1/academic/interactions/${id}/close`),
+  interactionResults: (id) => request.get(`/api/v1/academic/interactions/${id}/results`),
 }
 
 /**

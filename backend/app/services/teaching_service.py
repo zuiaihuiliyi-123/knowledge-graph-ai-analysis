@@ -34,7 +34,7 @@ def teaching_home(user):
         progress = defaultdict(list)
         for row in sql_db.teaching_progress(list(courses)):
             progress[row["task_id"]].append(row)
-        for task in sql_db.study_tasks(list(courses), None):
+        for task in sql_db.study_tasks(list(courses), None, kinds=("HOMEWORK",)):
             result["tasks"].append(_summary(task, task["roster_count"], progress[task["task_id"]]))
     return result
 

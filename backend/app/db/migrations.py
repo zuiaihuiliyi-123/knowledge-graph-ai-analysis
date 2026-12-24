@@ -89,9 +89,61 @@ class MigrationMixin:
         self._migrate_study_tasks()
         self._migrate_coursework()
         self._migrate_hub()
+        self._migrate_academic()
 
     def _migrate_hub(self):
         self._ensure_schema_tables(("t_announcement", "t_message_read"))
+
+    # ---------- 教学管理与教务业务（成员 C） ----------
+
+    # t_study_task / t_task_student / t_study_task_answer / t_course 在教学管理模块新增的列。
+    # 全部带默认值或可空：旧行行为不变（默认 HOMEWORK / ALL / 不允许补交）。
+    _ACADEMIC_TASK_COLUMNS = (
+        ("kind", "TEXT NOT NULL DEFAULT 'HOMEWORK'"),
+        ("start_ts", "INTEGER"),
+        ("duration_min", "INTEGER"),
+        ("allow_late", "INTEGER NOT NULL DEFAULT 0"),
+        ("late_due_ts", "INTEGER"),
+        ("target_scope", "TEXT NOT NULL DEFAULT 'ALL'"),
+        ("target_ids", "TEXT"),
+        ("chapter_id", "INTEGER"),
+    )
+    _ACADEMIC_COURSE_COLUMNS = (
+        ("term_id", "INTEGER"),
+        ("teaching_archived_at", "TEXT"),
+        ("teaching_archived_by", "INTEGER"),
+    )
+
+    def _migrate_academic(self):
+        """教学管理（成员 C）：学期/班级/分组/章节/资源/请假/考试/考勤/互动。
+
+        幂等：新表走 `_ensure_schema_tables`（复用 _SCHEMA_SQL，不复制 DDL）；
+        既有表缺列才 ALTER（SQLite 无 ADD COLUMN IF NOT EXISTS，先查 PRAGMA/全表）。
+        """
+        self._ensure_schema_tables((
+            "t_term", "t_class", "t_class_member", "t_study_group", "t_study_group_member",
+            "t_chapter", "t_teaching_resource", "t_task_leave", "t_exam_attempt",
+            "t_attendance_session", "t_attendance_record", "t_interaction", "t_interaction_response",
+        ))
+        with self._connect() as conn:
+            def add_columns(table, columns):
+                existing = self._table_columns(conn, table)
+                for name, decl in columns:
+                    if name not in existing:
+                        conn.execute(
+                            f"ALTER TABLE {table} ADD COLUMN {name} "
+                            f"{dialect.translate_column_decl(decl)}"
+                        )
+
+            add_columns("t_study_task", self._ACADEMIC_TASK_COLUMNS)
+            add_columns("t_task_student", (("due_ts", "INTEGER"),))
+            add_columns("t_study_task_answer", (("late", "INTEGER NOT NULL DEFAULT 0"),))
+            add_columns("t_course", self._ACADEMIC_COURSE_COLUMNS)
+            self._create_index_if_missing(
+                conn, "CREATE INDEX IF NOT EXISTS idx_study_task_kind ON t_study_task(course_id, kind)")
+            self._create_index_if_missing(
+                conn, "CREATE INDEX IF NOT EXISTS idx_course_term ON t_course(term_id)")
+            conn.commit()
 
     def _migrate_coursework(self):
         self._ensure_schema_tables(("t_task_paper", "t_task_student", "t_task_return", "t_grade_event", "t_grade_plan"))

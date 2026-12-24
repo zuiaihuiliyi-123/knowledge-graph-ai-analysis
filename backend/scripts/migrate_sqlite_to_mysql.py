@@ -51,6 +51,16 @@ TABLES_IN_FK_ORDER = [
     "t_study_task_item",
     "t_study_task_answer",
     "t_task_paper", "t_task_student", "t_task_return", "t_grade_event", "t_grade_plan",
+    # 教学管理与教务业务（成员 C）
+    "t_term",
+    "t_class", "t_class_member",
+    "t_study_group", "t_study_group_member",
+    "t_chapter",
+    "t_teaching_resource",
+    "t_task_leave",
+    "t_exam_attempt",
+    "t_attendance_session", "t_attendance_record",
+    "t_interaction", "t_interaction_response",
     "t_question_favorite",
     "t_question_import_batch",
     "t_admin_audit_log",
@@ -81,6 +91,16 @@ AUTO_INCREMENT_KEYS = {
     "t_kp_fusion_map": "fusion_id",
     "t_kp_fusion_conflict": "conflict_id",
     "t_teacher_invite_code": "invite_id",
+    # 教学管理与教务业务（成员 C）
+    "t_term": "term_id",
+    "t_class": "class_id",
+    "t_study_group": "group_id",
+    "t_chapter": "chapter_id",
+    "t_teaching_resource": "resource_id",
+    "t_task_leave": "leave_id",
+    "t_exam_attempt": "attempt_id",
+    "t_attendance_session": "session_id",
+    "t_interaction": "interaction_id",
 }
 
 BATCH_SIZE = 500

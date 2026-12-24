@@ -6,12 +6,28 @@ from ..core.sql_database import sql_db
 from .coursework import inbox
 from .question_service import _loads, _public_view
 
+LATE_GRACE_SECONDS = 7 * 86400
+
+
+def effective_due(task):
+    """学生的实际截止时间：特殊截止时间（t_task_student.due_ts）优先于任务截止。"""
+    custom = task.get("student_due_ts")
+    return custom if custom is not None else task["due_ts"]
+
+
+def late_deadline(task):
+    """允许补交时最晚可交时间；未设置 late_due_ts 时默认截止后 7 天。"""
+    due = effective_due(task)
+    return task.get("late_due_ts") if task.get("late_due_ts") is not None else due + LATE_GRACE_SECONDS
+
 
 def task_state(task, now):
     if task["completed"] == task["question_count"]:
         return "done"
-    if task["due_ts"] <= now:
-        return "expired"
+    due = effective_due(task)
+    if due <= now:
+        if not task.get("allow_late") or late_deadline(task) <= now:
+            return "expired"
     if task["available"] != task["question_count"]:
         return "unavailable"
     return "open"
@@ -30,7 +46,8 @@ def study_home(user):
         if row["doc_id"] is not None:
             home["materials"].append(row)
     home["courses"] = [{"course_id": cid, "course_name": name} for cid, name in courses.items()]
-    for task in sql_db.study_tasks(ids, user["user_id"]):
+    for task in sql_db.study_tasks(ids, user["user_id"], kinds=("HOMEWORK",)):
+        task["effective_due_ts"] = effective_due(task)
         task["state"] = task_state(task, now)
         home["tasks"].append(task)
     for row in sql_db.study_feedback(user["user_id"], ids):
@@ -43,7 +60,7 @@ def study_home(user):
 
 
 def open_task(user_id, course_id, task_id):
-    tasks = sql_db.study_tasks([course_id], user_id)
+    tasks = sql_db.study_tasks([course_id], user_id, task_id, kinds=("HOMEWORK",))
     task = next((t for t in tasks if t["task_id"] == task_id), None)
     if not task or task_state(task, int(time.time())) != "open":
         return None
