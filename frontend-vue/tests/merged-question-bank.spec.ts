@@ -41,6 +41,8 @@ test('合并：教师端 7 个 Tab 并存，题库管理深链直达题库总览
   }
   await expect(page.locator('.sidebar-menu').getByText('题库管理', { exact: true }).first())
     .toBeVisible({ timeout: 15000 })
+  // 主观题批改已整合进「作业管理」，侧栏不再保留单独的旧入口
+  await expect(page.locator('.sidebar-menu').getByText('主观题批改', { exact: true })).toHaveCount(0)
 
   // 深链必须带出课程上下文：不出现「请先选择课程」空态，而是渲染题库总览
   await expect(page.getByText('请先选择要管理题库的课程')).toHaveCount(0)

@@ -122,4 +122,11 @@ p { margin: 6px 0 0; white-space: pre-wrap; }
 .hint { font-size: 13px; color: #56647c; margin-top: 16px; }
 .result { margin-top: 18px; padding: 14px; border-radius: 12px; line-height: 1.6; background: #ebf8f3; color: #11644e; }
 .wrong, [role="alert"] { color: #a33a20; background: #fff5ec; }
+
+/* 深色模式 */
+html.dark .meta,
+html.dark .hint { color: var(--text-secondary); }
+html.dark .result { background: rgba(61, 220, 151, .12); color: var(--color-success); }
+html.dark .wrong,
+html.dark [role="alert"] { color: var(--color-danger); background: rgba(255, 138, 152, .12); }
 </style>

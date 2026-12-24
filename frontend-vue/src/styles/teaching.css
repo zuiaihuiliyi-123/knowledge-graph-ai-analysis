@@ -149,3 +149,37 @@
   .teaching .task .soft { padding: 7px; }
   .teaching .task .actions a + a { padding-left: 6px; }
 }
+
+/* 深色模式：教学工作台、作业与课堂页共用 */
+html.dark .teaching { --ink: var(--text-primary); --accent: var(--color-primary); --rule: var(--border-light); }
+html.dark .teaching p,
+html.dark .teaching .bar > span { color: var(--text-secondary); }
+html.dark .teaching a:hover,
+html.dark .teaching button:hover:not(:disabled) { color: var(--color-primary-hover); }
+html.dark .teaching .primary { background: var(--gradient-brand); box-shadow: var(--shadow-primary); }
+html.dark .teaching .primary:hover { color: #fff; background: linear-gradient(135deg, #4864da, #5b49db); }
+html.dark .teaching .soft { background: var(--primary-light); }
+html.dark .teaching .top .soft { background: var(--bg-card); border-color: var(--border-color); }
+html.dark .teaching .danger { background: rgba(255, 138, 152, .12); color: var(--color-danger); }
+html.dark .teaching .soft:hover { background: var(--bg-hover); }
+html.dark .teaching .paper,
+html.dark .teaching .metric { background: var(--bg-card); border-color: var(--border-light); box-shadow: none; }
+html.dark .teaching .metric { color: var(--text-secondary); }
+html.dark .teaching .metric:hover { border-color: var(--brand-500); }
+html.dark .teaching .metric > .el-icon { color: var(--text-muted); }
+html.dark .teaching .blue { background: rgba(79, 110, 247, .16); color: var(--color-primary); }
+html.dark .teaching .mint,
+html.dark .teaching .bar > .label { background: rgba(24, 184, 122, .14); color: var(--color-success); }
+html.dark .teaching .bar > .muted { background: var(--bg-soft); color: var(--text-secondary); }
+html.dark .teaching .orange,
+html.dark .teaching .bar > .orange { background: rgba(245, 158, 11, .14); color: var(--color-warning); }
+html.dark .teaching .warn { color: var(--color-warning); }
+html.dark .teaching .progress-line { color: var(--text-secondary); }
+html.dark .teaching progress { accent-color: var(--color-primary); }
+html.dark .teaching progress::-webkit-progress-bar { background: var(--border-color); }
+html.dark .teaching .date { color: var(--color-primary); background: var(--primary-light); }
+html.dark .teaching .segments button,
+html.dark .teaching .tabs button,
+html.dark .teaching .summary button { color: var(--text-secondary); }
+html.dark .teaching .segments button[aria-pressed=true] { color: var(--color-primary); background: var(--primary-light); }
+html.dark .teaching .task .actions a + a { border-left-color: var(--border-color); }

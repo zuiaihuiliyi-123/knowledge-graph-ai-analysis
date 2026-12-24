@@ -1561,18 +1561,18 @@ function centerOnSearch() {
 }
 
 /* ===== 深色主题：画布上的加载遮罩、提示浮层 ===== */
-:global(html.dark) .graph-loading {
+html.dark .graph-loading {
   background: rgba(11, 16, 32, .45);
 }
-:global(html.dark) .graph-error {
+html.dark .graph-error {
   background: rgba(11, 16, 32, .75);
 }
-:global(html.dark) .graph-truncated {
+html.dark .graph-truncated {
   color: #ffd591;
   background: #3a2c12;
   border-color: #6b4f1f;
 }
-:global(html.dark) .graph-trunc-notice {
+html.dark .graph-trunc-notice {
   color: #ffd591;
   background: rgba(56, 45, 19, .96);
   border-color: #6b4f1f;

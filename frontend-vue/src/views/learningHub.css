@@ -27,3 +27,16 @@ article .tools:not(:empty),.head .el-select,.head .el-input{margin-top:14px}
   .tools .el-select{width:165px}.filters .el-select:nth-child(2){width:125px}
   article,.head{padding:16px}.meta{gap:6px}h1{font-size:22px}
 }
+
+/* 深色模式：消息中心与掌握度画像共用 */
+html.dark .hub { color: var(--text-primary); }
+html.dark .hub p,
+html.dark .hub .meta,
+html.dark .hub .tools span { color: var(--text-secondary); }
+html.dark .hub .meta strong,
+html.dark .hub .due { color: var(--color-warning); }
+html.dark .hub .body { color: var(--text-regular); }
+html.dark .hub .card { background: var(--bg-card); border-color: var(--border-light); }
+html.dark .hub article + article,
+html.dark .hub .head + article { border-top-color: var(--border-light); }
+html.dark .hub .summary { border-color: var(--border-color); }

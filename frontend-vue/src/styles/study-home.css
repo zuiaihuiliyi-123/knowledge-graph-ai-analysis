@@ -126,3 +126,43 @@ progress::-webkit-progress-value { background-color: #405ade; border-radius: 6px
   .graph { min-height: 38px; }
   .link { min-height: 40px; }
 }
+
+/* 深色模式：沿用全局语义色，避免深色页面里出现白色卡片和暗色正文 */
+html.dark .study-home { color: var(--text-primary); }
+html.dark .study-home .welcome p,
+html.dark .study-home .note,
+html.dark .study-home .empty,
+html.dark .study-home .text p,
+html.dark .study-home .detail p,
+html.dark .study-home .fraction { color: var(--text-secondary); }
+html.dark .study-home h2 .el-icon { color: var(--color-primary); }
+html.dark .study-home h2 .green { color: var(--color-success); }
+html.dark .study-home h2 .amber { color: var(--color-warning); }
+html.dark .study-home small { background: var(--primary-light); color: var(--color-primary); }
+html.dark .study-home .quiet { color: var(--text-regular); background: var(--bg-card); border-color: var(--border-color); }
+html.dark .study-home .quiet b { background: var(--color-danger); color: var(--text-inverse); }
+html.dark .study-home .primary { background: var(--gradient-brand); box-shadow: var(--shadow-primary); }
+html.dark .study-home .primary:hover { background: linear-gradient(135deg, #4864da, #5b49db); }
+html.dark .study-home .soft,
+html.dark .study-home .link { color: var(--color-primary); }
+html.dark .study-home .soft { background: var(--primary-light); }
+html.dark .study-home .soft:hover,
+html.dark .study-home .quiet:hover { background: var(--bg-hover); }
+html.dark .study-home .panel { background: var(--bg-card); border-color: var(--border-light); box-shadow: none; }
+html.dark .study-home .focus { background: linear-gradient(115deg, var(--brand-50), var(--brand-100)); }
+html.dark .study-home .eyebrow { color: var(--brand-700); background: rgba(20, 27, 48, .82); }
+html.dark .study-home .urgent { color: var(--color-warning); }
+html.dark .study-home .focus p,
+html.dark .study-home .meter { color: var(--text-regular); }
+html.dark .study-home progress { background: var(--border-color); accent-color: var(--color-primary); }
+html.dark .study-home progress::-webkit-progress-bar { background-color: var(--border-color); }
+html.dark .study-home progress::-webkit-progress-value { background-color: var(--color-primary); }
+html.dark .study-home .row { border-bottom-color: var(--border-light); }
+html.dark .study-home .text strong { color: var(--text-primary); }
+html.dark .study-home .text .quote { color: var(--text-regular); }
+html.dark .study-home .message { color: var(--text-secondary); }
+html.dark .study-home .message:hover strong { color: var(--color-primary); }
+html.dark .study-home .message i[aria-label] { background: var(--color-primary); }
+html.dark .study-home .pending { color: var(--color-warning); }
+html.dark .study-home .score { color: var(--color-success); }
+html.dark .study-home .tile { background: var(--primary-light); color: var(--color-primary); }

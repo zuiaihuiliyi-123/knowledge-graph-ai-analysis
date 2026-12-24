@@ -194,15 +194,6 @@
           >
             <el-icon><Menu /></el-icon>
           </button>
-          <el-button v-if="!store.isAdmin" class="mobile-menu" text :icon="Menu"
-            :aria-label="store.role === 'teacher' ? '打开教学导航' : '打开学习导航'" @click="navOpen = true" />
-          <el-drawer v-model="navOpen" :title="store.role === 'teacher' ? '教学导航' : '学习导航'" direction="ltr" size="min(82vw, 320px)" append-to-body>
-            <nav class="drawer-links">
-              <router-link v-for="item in mobileLinks" :key="item.path" :to="item.path" @click="navOpen = false">
-                <el-icon><component :is="item.icon" /></el-icon>{{ item.title }}
-              </router-link>
-            </nav>
-          </el-drawer>
           <el-breadcrumb separator="/" class="app-breadcrumb">
             <el-breadcrumb-item :to="{ path: homePath }">{{ homeLabel }}</el-breadcrumb-item>
             <el-breadcrumb-item v-for="(c, i) in breadcrumbs" :key="i">{{ c }}</el-breadcrumb-item>
@@ -385,10 +376,8 @@ const teacherMenu = [
   { path: '/teacher', title: '课程管理', icon: EditPen },
   { path: '/teacher?tab=preview', title: '图谱管理', icon: Share },
   { path: '/teacher?tab=questions', title: '题库管理', icon: Notebook },
-  { path: '/teacher?tab=grading', title: '主观题批改', icon: EditPen },
   { path: '/profile', title: '个人中心', icon: User },
 ]
-const navOpen = ref(false)
 const studentMenu = [
   { path: '/course-center/today', title: '今日学习', icon: HomeFilled },
   { path: '/course-center/academic', title: '考试与课堂', icon: Calendar },
@@ -413,7 +402,6 @@ const studentMenu = [
   },
   { path: '/profile', title: '个人中心', icon: User },
 ]
-const mobileLinks = computed(() => menuItems.value.flatMap((item) => item.children || [item]))
 // 管理员导航：平台治理 / 用户管理 / 课程管理 / 资源管理 / 课程治理 / 系统监控 / 审计日志
 // 刻意不含「课程中心」——管理员不参与教学，其课程视图是 /admin/courses（全平台课程）
 const adminMenu = [
@@ -451,7 +439,6 @@ const activeMenu = computed(() => {
   if (route.name === 'assignment') return '/teacher/assignments'
   if (route.path === '/teacher') {
     if (route.query.tab === 'questions') return '/teacher?tab=questions'
-    if (route.query.tab === 'grading') return '/teacher?tab=grading'
     if (route.query.tab === 'preview' || route.query.tab === 'edit') return '/teacher?tab=preview'
     return '/teacher'
   }
@@ -996,15 +983,15 @@ onMounted(() => {
 .header-greet b { color: var(--text-primary); font-weight: 600; }
 
 /* 深色主题：只覆写顶栏等浅色固定值，侧栏深色导航本身保持不变 */
-:global(html.dark) .app-header {
+html.dark .app-header {
   background: rgba(17, 25, 46, .82);
   border-bottom-color: var(--border-light);
 }
-:global(html.dark) .skip-link {
+html.dark .skip-link {
   background: var(--bg-card);
   color: var(--brand-700);
 }
-:global(html.dark) .mobile-menu-btn {
+html.dark .mobile-menu-btn {
   background: var(--bg-card);
   border-color: var(--border-color);
 }
@@ -1030,22 +1017,8 @@ onMounted(() => {
 .page-enter-from { opacity: 0; transform: translateY(10px); }
 .page-leave-to { opacity: 0; transform: translateY(-6px); }
 
-.mobile-menu { display: none; }
-.drawer-links { display: grid; gap: 4px; }
-.drawer-links a {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--text-primary);
-  padding: 14px;
-  text-decoration: none;
-  border-radius: 10px;
-}
-.drawer-links a:hover { background: var(--color-bg-hover); }
-
 @media (max-width: 768px) {
   .compact-shell .app-sidebar { display: none; }
-  .compact-shell .mobile-menu { display: inline-flex; width: 42px; height: 44px; font-size: 19px; }
   .compact-shell .app-header { padding: 0 14px 0 4px; }
   .compact-shell .header-left { display: flex; align-items: center; gap: 4px; }
   .compact-shell .app-breadcrumb { font-size: 12px; }
