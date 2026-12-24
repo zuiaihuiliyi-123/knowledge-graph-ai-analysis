@@ -366,6 +366,9 @@ watch(isMobile, (mobile) => {
 const STANDALONE_ROUTES = new Set(['login', 'register', 'invite', 'reader', 'not-found'])
 const isStandalone = computed(() => STANDALONE_ROUTES.has(route.name))
 
+// 教师端左侧导航：TeacherView 顶部 Tab 条自 d51c79a 起被 CSS 隐藏（由侧栏接管切换），
+// 但侧栏此前只挂了课程管理/图谱管理/题库管理，导致「学生管理 / 教学监测 / 主观题批改」
+// 三个页内 Tab 只能靠 URL 或文档行「监测」按钮进入。这里把它们补齐为与页内 Tab 一一对应的入口。
 const teacherMenu = [
   { path: '/course-center/teaching', title: '教学工作台', icon: HomeFilled },
   { path: '/messages', title: '消息中心', icon: Bell },
@@ -373,8 +376,11 @@ const teacherMenu = [
   { path: '/course-center', title: '课程中心', icon: Folder },
   { path: '/dashboard', title: '数据总览', icon: DataAnalysis },
   { path: '/teacher', title: '课程管理', icon: EditPen },
+  { path: '/teacher?tab=members', title: '学生管理', icon: UserFilled },
   { path: '/teacher?tab=preview', title: '图谱管理', icon: Share },
+  { path: '/teacher?tab=monitor', title: '教学监测', icon: Monitor },
   { path: '/teacher?tab=questions', title: '题库管理', icon: Notebook },
+  { path: '/teacher?tab=grading', title: '主观题批改', icon: EditPen },
   { path: '/profile', title: '个人中心', icon: User },
 ]
 const studentMenu = [
@@ -436,9 +442,16 @@ watch(() => [store.learningDemo, route.path, route.query.tab], ([demo, path, tab
 const activeMenu = computed(() => {
   if (route.name === 'assignment') return '/teacher/assignments'
   if (route.path === '/teacher') {
-    if (route.query.tab === 'questions') return '/teacher?tab=questions'
-    if (route.query.tab === 'preview' || route.query.tab === 'edit') return '/teacher?tab=preview'
-    return '/teacher'
+    // 侧栏入口与 TeacherView 页内 Tab 一一对应（members/monitor/grading 为补齐的隐藏 Tab）
+    const map = {
+      questions: '/teacher?tab=questions',
+      preview: '/teacher?tab=preview',
+      edit: '/teacher?tab=preview',
+      members: '/teacher?tab=members',
+      monitor: '/teacher?tab=monitor',
+      grading: '/teacher?tab=grading',
+    }
+    return map[route.query.tab] || '/teacher'
   }
   if (route.path === '/student') {
     const map = {
