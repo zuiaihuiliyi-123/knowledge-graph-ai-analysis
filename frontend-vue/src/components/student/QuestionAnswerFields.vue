@@ -40,9 +40,9 @@
       <span class="practice-blank-label">{{ b.label }}</span>
       <el-input
         v-model="answer[b.key]"
+        class="practice-blank-input"
         :placeholder="b.hint || '填写答案'"
         :disabled="disabled"
-        style="max-width: 360px"
       />
     </div>
   </div>
@@ -110,6 +110,11 @@ const answer = defineModel({ required: true })
   color: var(--text-secondary);
   font-size: 13px;
 }
+.practice-blank-input {
+  flex: 1;
+  min-width: 0;
+  max-width: 560px;
+}
 .practice-option:hover { border-color: var(--brand-300); background: var(--brand-50); }
 .practice-option.is-checked {
   border-color: var(--brand-500);
@@ -117,4 +122,9 @@ const answer = defineModel({ required: true })
 }
 .practice-option :deep(.el-radio__label),
 .practice-option :deep(.el-checkbox__label) { white-space: normal; overflow-wrap: anywhere; }
+
+@media (max-width: 767px) {
+  .practice-blank-row { gap: 8px; }
+  .practice-blank-input { max-width: none; }
+}
 </style>

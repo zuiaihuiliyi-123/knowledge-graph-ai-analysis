@@ -18,9 +18,16 @@ export function useTeacherGrading({ courseId, active, onSummary }) {
   let gradingOptCourse = null
   const gradingSelection = ref([])
   const gradingScore = reactive({}) // record_id -> 打分输入值
+  const gradingComment = reactive({}) // record_id -> 评语输入值（与分数一起在行内填写）
+  const gradingSavingId = ref(null) // 正在提交的 record_id，避免重复点击
   const gradingBatchScore = ref(100)
   const gradingBatchComment = ref('')
   const request = useLatestRequest()
+
+  function clearRecordEdits() {
+    Object.keys(gradingScore).forEach((k) => delete gradingScore[k])
+    Object.keys(gradingComment).forEach((k) => delete gradingComment[k])
+  }
 
   function resetData() {
     gradingSummary.value = null
@@ -28,6 +35,8 @@ export function useTeacherGrading({ courseId, active, onSummary }) {
     gradingTotal.value = 0
     gradingSelection.value = []
     gradingLoading.value = false
+    gradingSavingId.value = null
+    clearRecordEdits()
     onSummary?.(0)
   }
 
@@ -69,6 +78,8 @@ export function useTeacherGrading({ courseId, active, onSummary }) {
         // 否则教师忘了改分直接点「批改」就会把主观题误给满分。
         if (gradingStatus.value === 'GRADED') gradingScore[it.record_id] = Number(it.score ?? 0)
         else gradingScore[it.record_id] = undefined
+        // 评语同样只在已批改视图回填（改判时避免只微调分数把原评语清空）
+        gradingComment[it.record_id] = gradingStatus.value === 'GRADED' ? String(it.comment || '') : ''
         // 学生筛选下拉：累积本课程出现过的学生
         const sid = String(it.student_id ?? '')
         if (sid && !gradingStudentOptions.value.some((o) => o.value === sid)) {
@@ -90,6 +101,17 @@ export function useTeacherGrading({ courseId, active, onSummary }) {
     gradingSelection.value = (rows || []).map((r) => r.record_id)
   }
 
+  /** 移动端卡片：勾选单条（与桌面表格共用同一个 selection 数组） */
+  function toggleGradingSelection(row, checked) {
+    const id = row?.record_id
+    if (id === undefined || id === null) return
+    if (checked) {
+      if (!gradingSelection.value.includes(id)) gradingSelection.value = [...gradingSelection.value, id]
+    } else {
+      gradingSelection.value = gradingSelection.value.filter((x) => x !== id)
+    }
+  }
+
   /** 切换待批改/已批改视图：回到第一页并清空选择（避免跨视图误批量） */
   function onGradingStatusChange() {
     gradingPage.value = 1
@@ -106,8 +128,12 @@ export function useTeacherGrading({ courseId, active, onSummary }) {
     loadGrading()
   }
 
-  /** 单题批改（就地更新分数与评语；后端按 >=60 记为答对，允许重批覆盖） */
+  /**
+   * 单题批改：分数与评语都在行内填写，点一次「批改」直接提交。
+   * 后端按 >=60 记为答对，允许重批覆盖；评语留空即不写评语。
+   */
   async function submitGrade(row) {
+    if (gradingSavingId.value !== null) return
     const raw = gradingScore[row.record_id]
     // 待批改不再默认满分：必须由教师显式输入分数后才允许提交，防止误点把主观题给满分
     if (raw === null || raw === undefined || raw === '') {
@@ -119,29 +145,16 @@ export function useTeacherGrading({ courseId, active, onSummary }) {
       ElMessage.warning('请填写 0-100 的分数')
       return
     }
-    let comment
-    try {
-      const { value } = await ElMessageBox.prompt(
-        '可填写评语（可选，学生可见）',
-        `批改 · ${row.student_name} · ${score} 分`,
-        {
-          confirmButtonText: '确认给分',
-          cancelButtonText: '取消',
-          inputPlaceholder: '评语（可选）',
-          // 回填已有评语，避免只微调分数时把原评语静默清空
-          inputValue: row.comment || '',
-        },
-      )
-      comment = value || ''
-    } catch {
-      return // 教师取消：不写库
-    }
+    const comment = String(gradingComment[row.record_id] ?? '').trim()
+    gradingSavingId.value = row.record_id
     try {
       await api.gradeAnswer(row.record_id, score, comment || undefined)
       ElMessage.success(`已批改：${row.student_name} ${score} 分`)
       await loadGrading()
     } catch (e) {
       ElMessage.error(`批改失败：${e.message}`)
+    } finally {
+      if (gradingSavingId.value === row.record_id) gradingSavingId.value = null
     }
   }
 
@@ -221,10 +234,13 @@ export function useTeacherGrading({ courseId, active, onSummary }) {
     gradingStudentOptions,
     gradingSelection,
     gradingScore,
+    gradingComment,
+    gradingSavingId,
     gradingBatchScore,
     gradingBatchComment,
     loadGrading,
     onGradingSelection,
+    toggleGradingSelection,
     onGradingStatusChange,
     changeDocumentFilter,
     changeStudentFilter,

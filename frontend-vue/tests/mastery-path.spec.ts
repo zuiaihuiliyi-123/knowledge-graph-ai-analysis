@@ -227,3 +227,91 @@ test('无先修关系、无练习资料时的空状态与可用操作', async ({
   await expect(page.getByRole('button', { name: '开始练习' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '阅读讲义' })).toHaveCount(0)
 })
+
+test('深色主题与 390px 窄屏：新合并页面的表面、文字与边框都走语义 token', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => localStorage.setItem('kg_theme', 'dark'))
+  await page.route('**/api/v1/**', async route => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    if (path === '/api/v1/study/home') {
+      return route.fulfill({ json: { code: 0, data: { courses: [{ course_id: 2, course_name: '数据结构与算法' }], tasks: [], materials: [] } } })
+    }
+    if (path === '/api/v1/documents') return route.fulfill({ json: { code: 0, data: docs } })
+    if (path === '/api/v1/profile') return route.fulfill({ json: { code: 0, data: student } })
+    if (path === '/api/v1/study/courses/2/mastery') {
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            points,
+            path: [
+              { kp_id: 'kp1', reason: '先修基础 · 优先补弱' },
+              { kp_id: 'kp2', reason: '目标知识点' },
+            ],
+            has_edges: true,
+          },
+        },
+      })
+    }
+    if (path.startsWith('/api/v1/learning-path/prerequisites/')) {
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            knowledge: '栈',
+            count: 1,
+            prerequisites: [{ name: '线性结构', category: '概念', description: '先修说明', depth: 1, reason: '第 1 级前置' }],
+          },
+        },
+      })
+    }
+    if (path === '/api/v1/learning-path/path-to-target') {
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            target: '栈',
+            paths: [[{ name: '线性结构', category: '概念' }, { name: '栈', category: '概念' }]],
+            fallback: false,
+            related: [],
+            reason: null,
+          },
+        },
+      })
+    }
+    return route.fulfill({ json: { code: 0, data: {} } })
+  })
+
+  // 带目标、资料和同名知识点，确保目标详情/路径链/前置面板/掌握详情全部渲染。
+  await page.goto(`${BASE}/mastery?course_id=2&goal=kp2&document_id=11&kp_id=kp3`)
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
+  await expect(page.locator('.path-chain')).toBeVisible()
+  await expect(page.locator('.goal-detail')).toContainText('图谱中的先修链')
+  await expect(page.locator('.prereq-result')).toContainText('线性结构')
+  await expect(page.locator('.detail-list')).toContainText('尚未评估')
+
+  const layout = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }))
+  expect(layout.scrollWidth).toBeLessThanOrEqual(layout.innerWidth)
+
+  // 按《前端响应式与无障碍规范》：深色下不应残留大面积浅色表面。
+  const brightSurfaces = await page.evaluate(() => {
+    const bright = []
+    for (const el of document.querySelectorAll('body *')) {
+      const own = getComputedStyle(el)
+      const rect = el.getBoundingClientRect()
+      if (rect.width * rect.height <= 24 * 16 || own.visibility === 'hidden' || own.display === 'none') continue
+      const match = own.backgroundColor.match(/rgba?\(([^)]+)\)/)
+      if (!match) continue
+      const [r, g, b, alpha = 1] = match[1].split(/[ ,/]+/).filter(Boolean).map(Number)
+      if (alpha < 0.5 || (r * 0.299 + g * 0.587 + b * 0.114) <= 232) continue
+      if (el.closest('.skip-link')) continue
+      bright.push(`${el.tagName}.${String(el.className).slice(0, 60)} ${own.backgroundColor}`)
+    }
+    return bright
+  })
+  expect(brightSurfaces).toEqual([])
+})

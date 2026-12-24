@@ -15,6 +15,7 @@
     python start.py --backend-only  # 只启动后端
     python start.py --frontend-only # 只启动前端
     python start.py --no-db         # 跳过 Neo4j 检查/启动（关系型数据库仍会检查）
+    python start.py --lan           # 允许手机/平板等局域网设备访问
     python start.py --public        # 对外模式：打包前端，由后端 8000 单端口提供
                                     # （局域网访问 / 内网穿透，见 docs/外网访问指南.md）
 """
@@ -428,6 +429,53 @@ def _port_open(host: str, port: int, timeout: float = 0.5) -> bool:
         return False
 
 
+def _lan_ip() -> str:
+    """返回本机在局域网中的 IPv4 地址；判断不出来时返回空串。"""
+    candidates: list[str] = []
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        # UDP connect 不会真正发包，只用于让系统选出默认出口网卡。
+        sock.connect(("10.255.255.255", 1))
+        candidates.append(sock.getsockname()[0])
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    try:
+        candidates.extend(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    for ip in candidates:
+        if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+            return ip
+    return ""
+
+
+def _print_lan_access(args: argparse.Namespace, backend_reuse: bool = False,
+                      frontend_reuse: bool = False) -> None:
+    """--lan 模式：打印手机/平板访问地址与常见排障提示。"""
+    ip = _lan_ip()
+    if not ip:
+        warn("--lan 已启用，但未能自动获取本机局域网 IP；"
+             "请用 ipconfig / ip addr 查看后手动访问 http://<本机IP>:5173")
+        return
+    if not args.backend_only:
+        info(f"手机 / 平板访问（需与电脑在同一 Wi-Fi 或局域网）：http://{ip}:{FRONTEND_PORT}")
+    if not args.frontend_only:
+        info(f"后端局域网地址：http://{ip}:{BACKEND_PORT}   （接口文档 /docs）")
+    info("提示：首次访问若打不开，请在 Windows 防火墙中允许 Node.js / Python 的入站连接，"
+         "或放行 5173 / 8000 端口。")
+    # 复用的服务可能是之前用普通模式（仅监听 127.0.0.1）启动的，局域网根本连不上。
+    unreachable: list[str] = []
+    if backend_reuse and not args.frontend_only and not _port_open(ip, BACKEND_PORT):
+        unreachable.append("后端")
+    if frontend_reuse and not args.backend_only and not _port_open(ip, FRONTEND_PORT):
+        unreachable.append("前端")
+    if unreachable:
+        warn(f"检测到复用的{'、'.join(unreachable)}服务通过局域网 IP 无法访问："
+             "如果它不是用 --lan 启动的，请先停止它，再重新运行 python start.py --lan。")
+
+
 def _http_ok(url: str, timeout: float = 1.0) -> bool:
     try:
         with urlopen(url, timeout=timeout) as resp:
@@ -706,22 +754,6 @@ def _wait_http(url: str, proc: subprocess.Popen, label: str, timeout: int = 120)
     raise StartupError(f"{label}启动超时（{timeout}s）：{url}")
 
 
-def _lan_ip() -> str:
-    """尽力猜本机局域网 IP（只用于打印提示，不参与启动逻辑）。"""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        # 不会真的发包：只为让内核选出默认出口网卡的地址；断网时退回主机名解析。
-        sock.connect(("8.8.8.8", 80))
-        return sock.getsockname()[0]
-    except OSError:
-        try:
-            return socket.gethostbyname(socket.gethostname())
-        except OSError:
-            return "127.0.0.1"
-    finally:
-        sock.close()
-
-
 def build_frontend(npm: str, force: bool = True) -> Path:
     """打包前端，返回 dist 目录。force=False 且已有产物时直接复用。"""
     dist = FRONTEND_DIR / "dist"
@@ -745,7 +777,7 @@ def print_public_access() -> None:
     info("")
     info("== 对外访问（单端口：前端与 API 同源，只需暴露 8000）==")
     info(f"  本机浏览器：http://{BACKEND_HOST}:{BACKEND_PORT}")
-    if lan not in ("127.0.0.1", "0.0.0.0"):
+    if lan and lan not in ("127.0.0.1", "0.0.0.0"):
         info(f"  同一局域网：http://{lan}:{BACKEND_PORT}")
         info(f"    Windows 防火墙需放行 TCP {BACKEND_PORT}（管理员 PowerShell：")
         info(f"      New-NetFirewallRule -DisplayName 'KG-{BACKEND_PORT}' -Direction Inbound "
@@ -818,6 +850,8 @@ def check_mode(py: Path | None, npm: str | None, args: argparse.Namespace,
         info(f"对外模式：前端由后端单端口提供（打包后 http://127.0.0.1:{BACKEND_PORT}）")
     else:
         info(f"前端地址：{frontend_url}")
+    if args.lan and not args.public:
+        _print_lan_access(args, backend_reuse, frontend_reuse)
     if issues:
         info("\n检查完成：发现端口冲突，请先处理后再启动。")
         return 1
@@ -895,12 +929,10 @@ def run(args: argparse.Namespace) -> int:
                 warn("继续启动前后端；图谱/路径/问答相关功能可能降级")
 
         backend_proc = None
+        bind_host = "0.0.0.0" if (args.lan or args.public) else None
         if need_backend and not backend_reuse:
-            # --public 时绑定 0.0.0.0：同一局域网可直接访问；内网穿透客户端本机连
-            # 127.0.0.1 也能工作（不需要在路由器上做端口映射）。
-            bind_host = "0.0.0.0" if args.public else BACKEND_HOST
             cmd = [str(py), "-m", "uvicorn", "app.main:app",
-                   "--host", bind_host, "--port", str(BACKEND_PORT)]
+                   "--host", bind_host or BACKEND_HOST, "--port", str(BACKEND_PORT)]
             if args.reload:
                 cmd.append("--reload")
             if args.public:
@@ -920,13 +952,16 @@ def run(args: argparse.Namespace) -> int:
 
         frontend_proc = None
         if need_frontend and not frontend_reuse:
-            cmd = [npm, "run", "dev", "--", "--host", FRONTEND_HOST,
+            cmd = [npm, "run", "dev", "--", "--host", bind_host or FRONTEND_HOST,
                    "--port", str(FRONTEND_PORT), "--strictPort"]
             step("启动前端 Vite")
             frontend_proc = manager.spawn("前端", cmd, FRONTEND_DIR,
                                           _child_env(frontend=True))
             _wait_http(f"http://{FRONTEND_HOST}:{FRONTEND_PORT}/", frontend_proc, "前端")
             info(f"前端就绪：http://{FRONTEND_HOST}:{FRONTEND_PORT}")
+
+        if args.lan and not args.public:
+            _print_lan_access(args, backend_reuse, frontend_reuse)
 
         if args.public:
             if not args.no_browser:
@@ -985,6 +1020,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="跳过 Neo4j 检查与启动（关系型数据库仍会预检并自动初始化）")
     parser.add_argument("--no-browser", action="store_true",
                         help="启动完成后不自动打开浏览器")
+    parser.add_argument("--lan", action="store_true",
+                        help="允许手机/平板等局域网设备访问（前后端绑定 0.0.0.0 并打印局域网地址）")
     parser.add_argument("--reload", action="store_true",
                         help="后端启用 uvicorn --reload（改代码自动重载）")
     parser.add_argument("--public", action="store_true",

@@ -524,4 +524,17 @@ onBeforeUnmount(stopTimer)
 .q-result.pending { background: #fffbeb; color: #b45309; }
 .exam-foot { margin-top: 14px; display: flex; justify-content: flex-end; }
 .interaction { border-top: 1px solid #f0f2f5; padding: 10px 0; }
+
+/* 深色模式：沿用全局语义色，避免白色卡片和暗色正文 */
+html.dark .sa-kicker { color: var(--text-secondary); }
+html.dark .sa-tabs { background: var(--bg-card); border-color: var(--border-light); }
+html.dark .card { background: var(--bg-card); border-color: var(--border-light); }
+html.dark .muted { color: var(--text-secondary); }
+html.dark .countdown { color: var(--color-primary); }
+html.dark .countdown.danger { color: var(--color-danger); }
+html.dark .question,
+html.dark .interaction { border-top-color: var(--border-light); }
+html.dark .q-result.correct { background: rgba(61, 220, 151, .12); color: var(--color-success); }
+html.dark .q-result.wrong { background: rgba(255, 138, 152, .12); color: var(--color-danger); }
+html.dark .q-result.pending { background: rgba(251, 191, 36, .12); color: var(--color-warning); }
 </style>

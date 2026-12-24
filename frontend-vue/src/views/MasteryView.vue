@@ -604,7 +604,7 @@ onMounted(init)
   min-width: 220px;
 }
 .current-course {
-  color: #143e57;
+  color: var(--brand-700, #143e57);
 }
 .mastery-page .summary {
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -642,7 +642,7 @@ onMounted(init)
 }
 .goal-picker label {
   font-size: 13px;
-  color: #586d84;
+  color: var(--text-secondary, #586d84);
 }
 .goal-picker .el-select {
   width: 100%;
@@ -650,9 +650,9 @@ onMounted(init)
 .goal-detail {
   margin: 0 24px 16px;
   padding: 12px 14px;
-  border: 1px solid #dfe7ef;
+  border: 1px solid var(--border-color, #dfe7ef);
   border-radius: 12px;
-  background: #f7faff;
+  background: var(--bg-soft, #f7faff);
 }
 .goal-detail-head {
   display: flex;
@@ -669,25 +669,25 @@ onMounted(init)
   font-size: 14px;
 }
 .goal-label {
-  color: #586d84;
+  color: var(--text-secondary, #586d84);
   font-size: 13px;
 }
 .goal-doc {
-  color: #586d84;
+  color: var(--text-secondary, #586d84);
   font-size: 12px;
 }
 .goal-tip {
   margin-top: 8px;
   font-size: 13px;
-  color: #586d84;
+  color: var(--text-secondary, #586d84);
 }
 .goal-tip.target-error {
-  color: #a33a20;
+  color: var(--color-danger, #a33a20);
 }
 .goal-chain-loading {
   margin-top: 8px;
   font-size: 13px;
-  color: #586d84;
+  color: var(--text-secondary, #586d84);
 }
 .target-path-row {
   display: flex;
@@ -698,20 +698,20 @@ onMounted(init)
 }
 .target-path-index {
   font-size: 12px;
-  color: #586d84;
+  color: var(--text-secondary, #586d84);
   margin-right: 2px;
 }
 .target-step {
   font-size: 13px;
   font-weight: 600;
-  color: #20334a;
+  color: var(--text-primary, #20334a);
   padding: 2px 8px;
   border-radius: 6px;
-  background: #eef3ff;
-  border: 1px solid #d7e2fb;
+  background: var(--brand-50, #eef3ff);
+  border: 1px solid var(--brand-200, #d7e2fb);
 }
 .target-arrow {
-  color: #7c95f5;
+  color: var(--brand-500, #7c95f5);
   font-weight: 700;
 }
 .target-related {
@@ -731,7 +731,7 @@ onMounted(init)
 .path-note {
   margin: 0 24px 18px;
   font-size: 12px;
-  color: #7a8da2;
+  color: var(--text-secondary, #7a8da2);
   line-height: 1.6;
 }
 
@@ -763,10 +763,10 @@ onMounted(init)
   flex-wrap: wrap;
 }
 .level-chip {
-  border: 1px solid #dfe7ef;
+  border: 1px solid var(--border-color, #dfe7ef);
   border-radius: 999px;
-  background: #fff;
-  color: #586d84;
+  background: var(--bg-card, #fff);
+  color: var(--text-secondary, #586d84);
   padding: 4px 10px;
   font-size: 12px;
   line-height: 1.5;
@@ -774,14 +774,18 @@ onMounted(init)
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 .level-chip:hover {
-  border-color: #b7c9f8;
-  color: #2f54c7;
+  border-color: var(--brand-300, #b7c9f8);
+  color: var(--brand-700, #2f54c7);
 }
 .level-chip.active {
-  background: #eef3ff;
-  border-color: #7c95f5;
-  color: #2f54c7;
+  background: var(--brand-50, #eef3ff);
+  border-color: var(--brand-500, #7c95f5);
+  color: var(--brand-700, #2f54c7);
   font-weight: 600;
+}
+.level-chip:focus-visible {
+  outline: 2px solid var(--color-primary, #4f6ef7);
+  outline-offset: 2px;
 }
 .level-chip span {
   opacity: 0.75;
@@ -792,7 +796,7 @@ onMounted(init)
   overflow: auto;
 }
 .point-item + .point-item {
-  border-top: 1px solid #e5ebf2;
+  border-top: 1px solid var(--border-light, #e5ebf2);
 }
 .point-top {
   display: flex;
@@ -810,11 +814,11 @@ onMounted(init)
 }
 .point-title strong {
   font-size: 15px;
-  color: #20334a;
+  color: var(--text-primary, #20334a);
 }
 .point-doc {
   font-size: 12px;
-  color: #7a8da2;
+  color: var(--text-secondary, #7a8da2);
 }
 .point-actions {
   gap: 4px;
@@ -827,7 +831,7 @@ onMounted(init)
 .point-desc {
   margin: 8px 0 0;
   font-size: 13px;
-  color: #586d84;
+  color: var(--text-regular, #586d84);
   line-height: 1.65;
 }
 .point-item .el-progress {
@@ -837,8 +841,8 @@ onMounted(init)
   margin-top: 10px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #f5f7fa;
-  color: #64748b;
+  background: var(--bg-soft, #f5f7fa);
+  color: var(--text-secondary, #64748b);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -848,13 +852,13 @@ onMounted(init)
   gap: 6px 12px;
   margin-top: 8px;
   font-size: 12px;
-  color: #586d84;
+  color: var(--text-secondary, #586d84);
   line-height: 1.6;
 }
 .point-meta span + span::before {
   content: '·';
   margin-right: 12px;
-  color: #b5c2d2;
+  color: var(--text-muted, #b5c2d2);
 }
 .prereq-card {
   min-width: 0;

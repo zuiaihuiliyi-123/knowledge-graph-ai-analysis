@@ -175,4 +175,13 @@ p { margin:5px 0; color:#516483; }
 table { width:100%; border-collapse:collapse; white-space:nowrap; }
 th,td { padding:9px; border-bottom:1px solid #dae4f7; text-align:left; }
 th { background:#eff4ff; }
+
+/* 深色模式 */
+html.dark .event { background: var(--primary-light); border-left-color: var(--color-primary); }
+html.dark article,
+html.dark .weight { border-bottom-color: var(--border-light); }
+html.dark p { color: var(--text-secondary); }
+html.dark th,
+html.dark td { border-bottom-color: var(--border-light); }
+html.dark th { background: var(--bg-soft); }
 </style>

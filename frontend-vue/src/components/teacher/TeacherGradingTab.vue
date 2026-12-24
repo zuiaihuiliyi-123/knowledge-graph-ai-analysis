@@ -53,11 +53,11 @@
           <span class="class-note">
             {{ gradingStatus === 'GRADED'
               ? '（按批改时间倒序；改分数或评语后点「改判」即覆盖旧结果）'
-              : '（先交先批；批改后就地更新为学生得分）' }}
+              : '（先交先批；分数与评语在同一行填写，点「批改」即保存）' }}
           </span>
         </div>
 
-        <div class="question-toolbar">
+        <div class="question-toolbar grading-toolbar">
           <el-radio-group v-model="gradingStatus" @change="onGradingStatusChange">
             <el-radio-button value="PENDING">待批改</el-radio-button>
             <el-radio-button value="GRADED">已批改</el-radio-button>
@@ -75,6 +75,7 @@
             批量{{ gradingStatus === 'GRADED' ? '改判' : '给分' }}（已选 {{ gradingSelection.length }}）
           </el-button>
         </div>
+        <div class="grading-table-wrap">
         <el-table
           :data="gradingList"
           v-loading="gradingLoading"
@@ -120,19 +121,35 @@
           <el-table-column v-if="gradingStatus === 'GRADED'" prop="graded_at" label="批改时间" width="150" />
           <el-table-column :label="gradingStatus === 'GRADED' ? '改判' : '给分'" width="240" fixed="right">
             <template #default="{ row }">
-              <div class="opt-row">
-                <el-input-number
-                  v-model="gradingScore[row.record_id]"
-                  :min="0"
-                  :max="100"
-                  :step="10"
-                  controls-position="right"
+              <div class="grade-action">
+                <div class="opt-row">
+                  <el-input-number
+                    v-model="gradingScore[row.record_id]"
+                    :min="0"
+                    :max="100"
+                    :step="10"
+                    controls-position="right"
+                    size="small"
+                    aria-label="分数"
+                    style="width: 110px"
+                  />
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :loading="gradingSavingId === row.record_id"
+                    :disabled="gradingSavingId !== null && gradingSavingId !== row.record_id"
+                    @click="submitGrade(row)"
+                  >
+                    {{ gradingStatus === 'GRADED' ? '改判' : '批改' }}
+                  </el-button>
+                </div>
+                <el-input
+                  v-model="gradingComment[row.record_id]"
+                  placeholder="评语（可选，学生可见）"
+                  maxlength="500"
                   size="small"
-                  style="width: 110px"
+                  aria-label="评语（可选，学生可见）"
                 />
-                <el-button size="small" type="primary" @click="submitGrade(row)">
-                  {{ gradingStatus === 'GRADED' ? '改判' : '批改' }}
-                </el-button>
               </div>
             </template>
           </el-table-column>
@@ -145,6 +162,88 @@
             />
           </template>
         </el-table>
+        </div>
+
+        <!-- 移动端/窄屏：每条作答一张卡片，避免宽表把题干、解答与打分拆到不同列 -->
+        <div class="grading-cards">
+          <el-empty
+            v-if="!gradingLoading && !gradingList.length"
+            :description="gradingStatus === 'GRADED'
+              ? '还没有已批改的主观题作答（批改后会出现在这里，可随时改判）'
+              : '没有待批改的作答（学生提交填空/解答题后会出现在这里）'"
+            :image-size="80"
+          />
+          <article
+            v-for="row in gradingList"
+            :key="`card-${row.record_id}`"
+            class="grade-card"
+            :class="{ 'is-selected': gradingSelection.includes(row.record_id) }"
+          >
+            <header class="grade-card-head">
+              <el-checkbox
+                :model-value="gradingSelection.includes(row.record_id)"
+                :aria-label="`选择 ${row.student_name} 的作答`"
+                @change="toggleGradingSelection(row, $event)"
+              />
+              <span class="grade-card-student">{{ row.student_name }}</span>
+              <el-tag size="small" effect="plain">{{ row.q_type_label }}</el-tag>
+              <span class="grade-card-time">{{ row.answered_at }}</span>
+            </header>
+
+            <div class="grade-card-stem">{{ row.stem }}</div>
+
+            <div class="grade-card-block">
+              <div class="grade-card-label">学生解答</div>
+              <template v-if="row.q_type === 'FILL'">
+                <div v-for="b in row.blanks" :key="b.key" class="grade-blank-row">
+                  <span class="grade-blank-label">{{ b.label }}</span>
+                  <span class="grade-blank-user">{{ blankAnswerOf(row, b.key) || '（未填）' }}</span>
+                  <span class="grade-blank-ref">参考：{{ b.answer }}</span>
+                </div>
+              </template>
+              <template v-else>
+                <div class="grade-essay-user">{{ row.user_answer || '（未作答）' }}</div>
+                <div class="grade-blank-ref">参考答案：{{ row.reference_answer }}</div>
+              </template>
+            </div>
+
+            <div v-if="gradingStatus === 'GRADED'" class="grade-card-result">
+              <el-tag size="small" :type="row.is_correct ? 'success' : 'danger'" effect="plain">
+                {{ row.score ?? 0 }} 分 · {{ row.is_correct ? '通过' : '未通过' }}
+              </el-tag>
+              <span class="grade-card-comment">{{ row.comment || '（无评语）' }}</span>
+              <span class="grade-card-time">批改于 {{ row.graded_at }}</span>
+            </div>
+
+            <div class="grade-action">
+              <div class="opt-row">
+                <el-input-number
+                  v-model="gradingScore[row.record_id]"
+                  :min="0"
+                  :max="100"
+                  :step="10"
+                  controls-position="right"
+                  aria-label="分数"
+                  style="flex: 1; min-width: 0"
+                />
+                <el-button
+                  type="primary"
+                  :loading="gradingSavingId === row.record_id"
+                  :disabled="gradingSavingId !== null && gradingSavingId !== row.record_id"
+                  @click="submitGrade(row)"
+                >
+                  {{ gradingStatus === 'GRADED' ? '改判' : '批改' }}
+                </el-button>
+              </div>
+              <el-input
+                v-model="gradingComment[row.record_id]"
+                placeholder="评语（可选，学生可见）"
+                maxlength="500"
+                aria-label="评语（可选，学生可见）"
+              />
+            </div>
+          </article>
+        </div>
 
         <el-pagination
           v-if="gradingTotal > gradingPageSize"
@@ -190,10 +289,13 @@ const {
   gradingStudentOptions,
   gradingSelection,
   gradingScore,
+  gradingComment,
+  gradingSavingId,
   gradingBatchScore,
   gradingBatchComment,
   loadGrading,
   onGradingSelection,
+  toggleGradingSelection,
   onGradingStatusChange,
   changeDocumentFilter,
   changeStudentFilter,
@@ -239,7 +341,7 @@ defineExpose({ resetForDirectEntry })
   flex: 1;
   padding: 14px 16px;
   border-radius: 10px;
-  background: #fafbfc;
+  background: var(--bg-card, #fafbfc);
   border: 1px solid #f0f2f5;
 }
 .class-kpi-value {
@@ -268,6 +370,13 @@ defineExpose({ resetForDirectEntry })
   gap: 8px;
   width: 100%;
 }
+.grade-action {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.grading-cards { display: none; }
 .table-pagination {
   margin-top: 12px;
   justify-content: flex-end;
@@ -284,7 +393,7 @@ defineExpose({ resetForDirectEntry })
   margin-right: 2px;
 }
 .class-kpi {
-  background: #fff;
+  background: var(--bg-card, #fff);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);
@@ -292,4 +401,107 @@ defineExpose({ resetForDirectEntry })
 }
 .class-kpi:hover { transform: translateY(-2px); }
 .class-kpi-value { color: var(--brand-600); font-family: var(--font-family-number); }
+
+/* ===== 移动端 / 窄屏适配 ===== */
+@media (max-width: 900px) {
+  .chart-title-line { flex-wrap: wrap; }
+  .chart-title-line .class-note {
+    flex-basis: 100%;
+    margin-left: 0;
+    line-height: 1.6;
+  }
+  .class-summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .class-kpi { padding: 12px 14px; }
+  .grading-toolbar { display: flex; flex-wrap: wrap; gap: 10px; }
+  .grading-toolbar > .el-radio-group { width: 100%; }
+  .grading-toolbar > .el-select,
+  .grading-toolbar > .el-input,
+  .grading-toolbar > .el-input-number {
+    width: calc(50% - 5px) !important;
+    min-width: 0;
+  }
+  .grading-toolbar > .el-button {
+    flex: 1 1 100%;
+    margin-left: 0 !important;
+  }
+  .grading-table-wrap { display: none; }
+  .grading-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .grade-card {
+    border: 1px solid var(--border-light, #ebeef5);
+    border-radius: 10px;
+    padding: 12px;
+    background: var(--bg-card, #fff);
+    transition: border-color .18s, box-shadow .18s;
+  }
+  .grade-card.is-selected {
+    border-color: var(--brand-500, #4f6ef7);
+    box-shadow: 0 0 0 2px rgba(79, 110, 247, .12);
+  }
+  .grade-card-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .grade-card-student {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .grade-card-time {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .grade-card-stem {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.7;
+    margin-bottom: 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .grade-card-block {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--bg-page, #f5f7fa);
+    font-size: 13px;
+    line-height: 1.7;
+    margin-bottom: 10px;
+  }
+  .grade-card-label {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+  }
+  .grade-card-block .grade-blank-row { flex-wrap: wrap; }
+  .grade-card-block .grade-blank-ref {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .grade-card-block .grade-essay-user { white-space: pre-wrap; word-break: break-word; }
+  .grade-card-block .grade-blank-ref { white-space: pre-wrap; word-break: break-word; }
+  .grade-card-result {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-size: 12.5px;
+  }
+  .grade-card-comment { color: var(--text-secondary); }
+  .grade-card-result .grade-card-time { margin-left: 0; flex-basis: 100%; }
+  .grade-action .opt-row { gap: 10px; }
+  .grade-action .el-button { min-width: 76px; min-height: 38px; }
+  .grade-action > .el-input { margin-top: 2px; }
+  .table-pagination { justify-content: center; flex-wrap: wrap; }
+}
 </style>

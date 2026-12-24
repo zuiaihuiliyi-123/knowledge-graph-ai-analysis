@@ -374,7 +374,7 @@ onMounted(() => {
   padding: 14px 18px;
 }
 .ctx-label {
-  background: rgba(255, 255, 255, .7);
+  background: var(--bg-card, #fff);
   padding: 2px 9px;
   border-radius: 999px;
   font-size: 12px;

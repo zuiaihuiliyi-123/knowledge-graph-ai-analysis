@@ -1,158 +1,120 @@
 <template>
-  <div class="profile-view">
-    <PageHeader title="个人中心" desc="完善个人资料，资料会展示在你所加入课程的成员列表中" />
+  <div id="profile-top" class="profile-view">
+    <PageHeader
+      title="个人中心"
+      desc="完善个人资料，资料会展示在你所加入课程的成员列表中"
+    />
 
-    <!-- 页内快速导航：侧栏折叠时也能直接切到密码管理 / 停用账号 -->
-    <div class="profile-nav">
-      <el-button
-        v-for="s in NAV_ITEMS"
-        :key="s.key"
-        size="small"
-        :type="activeSection === s.key ? 'primary' : 'default'"
-        :plain="activeSection !== s.key"
-        @click="goSection(s.key)"
-      >{{ s.label }}</el-button>
-    </div>
-
-    <!-- 基本资料（含头像） -->
-    <div v-show="activeSection === 'basic'" class="panel">
-      <el-card class="page-card" shadow="never">
-        <!-- 头像区（与基本资料合并） -->
-        <div class="avatar-head">
-          <div class="avatar-preview" title="点击更换头像" @click="avatarDialog = true">
-            <el-avatar :size="72" :src="avatarSrc">{{ initial }}</el-avatar>
-            <span class="avatar-edit-badge">
-              <el-icon><Camera /></el-icon>
-            </span>
-          </div>
-          <div class="avatar-info">
-            <div class="avatar-name">{{ store.displayName || '未命名用户' }}</div>
-            <div class="avatar-sub">点击头像即可更换 · 支持 jpg / png / webp，不超过 2MB</div>
-          </div>
-          <el-button type="primary" plain @click="avatarDialog = true">更换头像</el-button>
-        </div>
-
-        <el-divider content-position="left">账号信息</el-divider>
-        <div class="identity">
-          <div class="identity-row">
-            <span class="identity-label">用户名</span>
-            <span class="identity-value">{{ profile.username || '—' }}</span>
-          </div>
-          <div class="identity-row">
-            <span class="identity-label">身份</span>
+    <!-- 头像、昵称与账号信息合并为一条身份摘要；基本资料与账号安全并排铺满内容区 -->
+    <el-card class="page-card profile-hero" shadow="never">
+      <div class="hero-main">
+        <button
+          type="button"
+          class="avatar-preview"
+          aria-label="更换头像"
+          title="点击更换头像"
+          @click="avatarDialog = true"
+        >
+          <el-avatar :size="64" :src="avatarSrc">{{ initial }}</el-avatar>
+          <span class="avatar-edit-badge" aria-hidden="true">
+            <el-icon><Camera /></el-icon>
+          </span>
+        </button>
+        <div class="hero-user">
+          <div class="hero-name-row">
+            <span class="avatar-name">{{ store.displayName || '未命名用户' }}</span>
             <el-tag size="small" :type="roleTagType" effect="dark">{{ roleText }}</el-tag>
           </div>
-          <div class="identity-row">
-            <span class="identity-label">邮箱</span>
-            <span class="identity-value">{{ profile.email || '—' }}</span>
-          </div>
-          <div class="identity-row">
-            <span class="identity-label">注册时间</span>
-            <span class="identity-value">{{ fmtTime(profile.created_at) }}</span>
+          <div class="avatar-sub">
+            @{{ profile.username || '—' }} · 点击头像可更换（jpg / png / webp，不超过 2MB）
           </div>
         </div>
+        <el-button type="primary" plain class="hero-avatar-btn" @click="avatarDialog = true">
+          更换头像
+        </el-button>
+      </div>
+      <dl class="hero-meta">
+        <div class="meta-item">
+          <dt>邮箱</dt>
+          <dd>{{ profile.email || '—' }}</dd>
+        </div>
+        <div class="meta-item">
+          <dt>注册时间</dt>
+          <dd>{{ fmtTime(profile.created_at) }}</dd>
+        </div>
+      </dl>
+    </el-card>
 
-        <el-form :model="form" label-width="92px" @submit.prevent>
-          <el-divider content-position="left">基本信息</el-divider>
+    <div class="profile-grid">
+      <el-card id="profile-basic" class="page-card profile-card profile-form-card" shadow="never">
+        <header class="panel-head">
+          <h3 class="panel-title">基本资料</h3>
+          <p class="panel-desc">补全资料后，课程成员和教师更容易认识你。</p>
+        </header>
 
-          <el-row :gutter="16">
-            <el-col :span="12">
-              <el-form-item label="姓名">
-                <el-input v-model="form.real_name" maxlength="50" placeholder="真实姓名（选填）" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="昵称">
-                <el-input v-model="form.nickname" maxlength="50" placeholder="展示用昵称（选填）" />
-              </el-form-item>
-            </el-col>
-          </el-row>
-
-          <el-row :gutter="16">
-            <el-col :span="12">
-              <el-form-item label="性别">
-                <el-select v-model="form.gender" placeholder="选填" clearable style="width: 100%">
-                  <el-option label="男" value="male" />
-                  <el-option label="女" value="female" />
-                  <el-option label="其他" value="other" />
-                  <el-option label="不愿透露" value="unknown" />
-                </el-select>
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="学校 / 机构">
-                <el-input v-model="form.school" maxlength="100" placeholder="选填" />
-              </el-form-item>
-            </el-col>
-          </el-row>
+        <el-form :model="form" label-position="top" class="profile-form" @submit.prevent>
+          <div class="form-grid">
+            <el-form-item label="姓名">
+              <el-input v-model="form.real_name" maxlength="50" placeholder="真实姓名（选填）" />
+            </el-form-item>
+            <el-form-item label="昵称">
+              <el-input v-model="form.nickname" maxlength="50" placeholder="展示用昵称（选填）" />
+            </el-form-item>
+            <el-form-item label="性别">
+              <el-select v-model="form.gender" placeholder="选填" clearable style="width: 100%">
+                <el-option label="男" value="male" />
+                <el-option label="女" value="female" />
+                <el-option label="其他" value="other" />
+                <el-option label="不愿透露" value="unknown" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="学校 / 机构">
+              <el-input v-model="form.school" maxlength="100" placeholder="选填" />
+            </el-form-item>
+          </div>
 
           <!-- 学生专属（管理员没有学籍，不展示这几项——后端也会静默丢弃这些字段） -->
           <template v-if="isStudent">
-            <el-divider content-position="left">学籍信息</el-divider>
-            <el-row :gutter="16">
-              <el-col :span="12">
-                <el-form-item label="学号">
-                  <el-input v-model="form.student_no" maxlength="50" placeholder="选填" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="学院">
-                  <el-input v-model="form.college" maxlength="100" placeholder="选填" />
-                </el-form-item>
-              </el-col>
-            </el-row>
-            <el-row :gutter="16">
-              <el-col :span="12">
-                <el-form-item label="专业">
-                  <el-input v-model="form.major" maxlength="50" placeholder="选填" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="年级">
-                  <el-input v-model="form.grade" maxlength="20" placeholder="例如：2023 级（选填）" />
-                </el-form-item>
-              </el-col>
-            </el-row>
-            <el-row :gutter="16">
-              <el-col :span="12">
-                <el-form-item label="班级">
-                  <el-input v-model="form.class_name" maxlength="50" placeholder="选填" />
-                </el-form-item>
-              </el-col>
-            </el-row>
+            <div class="form-group-title">学籍信息</div>
+            <div class="form-grid">
+              <el-form-item label="学号">
+                <el-input v-model="form.student_no" maxlength="50" placeholder="选填" />
+              </el-form-item>
+              <el-form-item label="学院">
+                <el-input v-model="form.college" maxlength="100" placeholder="选填" />
+              </el-form-item>
+              <el-form-item label="专业">
+                <el-input v-model="form.major" maxlength="50" placeholder="选填" />
+              </el-form-item>
+              <el-form-item label="年级">
+                <el-input v-model="form.grade" maxlength="20" placeholder="例如：2023 级（选填）" />
+              </el-form-item>
+              <el-form-item label="班级">
+                <el-input v-model="form.class_name" maxlength="50" placeholder="选填" />
+              </el-form-item>
+            </div>
           </template>
 
           <!-- 教师专属（管理员不是教师，不展示工号/职称/研究方向） -->
           <template v-else-if="isTeacher">
-            <el-divider content-position="left">教师信息</el-divider>
-            <el-row :gutter="16">
-              <el-col :span="12">
-                <el-form-item label="教师工号">
-                  <el-input v-model="form.teacher_no" maxlength="50" placeholder="选填" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="学院">
-                  <el-input v-model="form.college" maxlength="100" placeholder="选填" />
-                </el-form-item>
-              </el-col>
-            </el-row>
-            <el-row :gutter="16">
-              <el-col :span="12">
-                <el-form-item label="职称">
-                  <el-input v-model="form.title" maxlength="50" placeholder="例如：副教授（选填）" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="研究方向">
-                  <el-input v-model="form.research_area" maxlength="100" placeholder="选填" />
-                </el-form-item>
-              </el-col>
-            </el-row>
+            <div class="form-group-title">教师信息</div>
+            <div class="form-grid">
+              <el-form-item label="教师工号">
+                <el-input v-model="form.teacher_no" maxlength="50" placeholder="选填" />
+              </el-form-item>
+              <el-form-item label="学院">
+                <el-input v-model="form.college" maxlength="100" placeholder="选填" />
+              </el-form-item>
+              <el-form-item label="职称">
+                <el-input v-model="form.title" maxlength="50" placeholder="例如：副教授（选填）" />
+              </el-form-item>
+              <el-form-item label="研究方向">
+                <el-input v-model="form.research_area" maxlength="100" placeholder="选填" />
+              </el-form-item>
+            </div>
           </template>
 
-          <el-divider content-position="left">个人简介</el-divider>
-          <el-form-item label="个人简介">
+          <el-form-item label="个人简介" class="bio-field">
             <el-input
               v-model="form.bio"
               type="textarea"
@@ -169,68 +131,69 @@
           </div>
         </el-form>
       </el-card>
-    </div>
 
-    <!-- 密码管理（内联表单） -->
-    <div v-show="activeSection === 'password'" class="panel">
-      <el-card class="page-card" shadow="never">
-        <el-divider content-position="left">密码管理</el-divider>
-        <el-alert
-          class="pwd-alert"
-          type="info"
-          :closable="false"
-          show-icon
-          title="为了账号安全，建议定期更换登录密码"
-        />
-        <el-form :model="pwdForm" label-width="100px" class="pwd-form" @submit.prevent>
-          <el-form-item label="原密码">
-            <el-input
-              v-model="pwdForm.old_password"
-              type="password"
-              show-password
-              autocomplete="current-password"
-              placeholder="请输入当前密码"
-            />
-          </el-form-item>
-          <el-form-item label="新密码">
-            <el-input
-              v-model="pwdForm.new_password"
-              type="password"
-              show-password
-              autocomplete="new-password"
-              placeholder="至少 6 位"
-            />
-          </el-form-item>
-          <el-form-item label="确认新密码">
-            <el-input
-              v-model="pwdForm.confirm_password"
-              type="password"
-              show-password
-              autocomplete="new-password"
-              placeholder="再次输入新密码"
-            />
-          </el-form-item>
-          <div class="form-actions">
-            <el-button type="primary" :loading="changingPwd" @click="changePassword">确认修改</el-button>
-          </div>
-        </el-form>
-      </el-card>
-    </div>
+      <el-card class="page-card profile-card security-card" shadow="never">
+        <header class="panel-head">
+          <h3 class="panel-title">账号安全</h3>
+          <p class="panel-desc">修改登录密码，或在需要时停用账号。</p>
+        </header>
 
-    <!-- 停用账号（后端实际语义是 is_active=0，数据保留） -->
-    <div v-show="activeSection === 'deactivate'" class="panel">
-      <el-card class="page-card" shadow="never">
-        <el-divider content-position="left">停用账号</el-divider>
-        <div class="danger-zone">
-          <div class="danger-text">
-            <div class="danger-title">停用当前账号</div>
-            <div class="danger-desc">
-              停用后账号将无法登录，该操作不可撤销。你的学习记录、收藏与课程数据都会保留；
-              如需彻底删除账号及数据，请联系管理员处理。
+        <section id="profile-password" class="security-section">
+          <h4 class="sub-title">修改密码</h4>
+          <el-alert
+            class="pwd-alert"
+            type="info"
+            :closable="false"
+            show-icon
+            title="为了账号安全，建议定期更换登录密码"
+          />
+          <el-form :model="pwdForm" label-position="top" class="pwd-form" @submit.prevent>
+            <el-form-item label="原密码">
+              <el-input
+                v-model="pwdForm.old_password"
+                type="password"
+                show-password
+                autocomplete="current-password"
+                placeholder="请输入当前密码"
+              />
+            </el-form-item>
+            <el-form-item label="新密码">
+              <el-input
+                v-model="pwdForm.new_password"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                placeholder="至少 6 位"
+              />
+            </el-form-item>
+            <el-form-item label="确认新密码">
+              <el-input
+                v-model="pwdForm.confirm_password"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                placeholder="再次输入新密码"
+              />
+            </el-form-item>
+            <div class="pwd-actions">
+              <el-button type="primary" :loading="changingPwd" @click="changePassword">确认修改</el-button>
             </div>
+          </el-form>
+        </section>
+
+        <section id="profile-deactivate" class="security-section">
+          <h4 class="sub-title">停用账号</h4>
+          <div class="danger-zone">
+            <div class="danger-text">
+              <div class="danger-title">停用当前账号</div>
+              <div class="danger-desc">
+                停用后账号将无法登录，该操作不可撤销。你的学习记录、收藏与课程数据都会保留；
+                如需彻底删除账号及数据，请联系管理员处理。
+              </div>
+            </div>
+            <el-button type="danger" plain @click="openDeactivate">停用账号</el-button>
           </div>
-          <el-button type="danger" @click="openDeactivate">停用账号</el-button>
-        </div>
+        </section>
       </el-card>
     </div>
 
@@ -307,7 +270,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Camera, Delete, WarningFilled } from '@element-plus/icons-vue'
@@ -320,23 +283,29 @@ const store = useAppStore()
 const route = useRoute()
 const router = useRouter()
 
-// 菜单在最左侧应用导航栏（App.vue 侧栏）中的「个人中心」分组下，
-// 这里根据路由参数 tab 决定展示哪个面板
+// 页内所有分区合并展示，不再单独设置页内导航。
+// 保留 tab 查询参数，仅用于兼容旧链接与账号菜单「修改密码」的直达定位。
 const SECTIONS = ['basic', 'password', 'deactivate']
-const NAV_ITEMS = [
-  { key: 'basic', label: '基本资料' },
-  { key: 'password', label: '密码管理' },
-  { key: 'deactivate', label: '停用账号' },
-]
+const SECTION_TARGETS = {
+  basic: 'profile-top',
+  password: 'profile-password',
+  deactivate: 'profile-deactivate',
+}
 const activeSection = computed(() => {
   const t = route.query.tab
   return SECTIONS.includes(t) ? t : 'basic'
 })
 
-function goSection(tab) {
-  if (activeSection.value === tab) return
-  router.replace({ path: '/profile', query: { tab } })
+function scrollToSection(tab) {
+  nextTick(() => {
+    const target = document.getElementById(SECTION_TARGETS[tab] || SECTION_TARGETS.basic)
+    if (!target) return
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+  })
 }
+
+watch(activeSection, (tab) => scrollToSection(tab))
 
 const isTeacher = computed(() => store.role === 'teacher')
 const isStudent = computed(() => store.role === 'student')
@@ -509,49 +478,92 @@ async function confirmDeactivate() {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  // 从旧链接或账号菜单「修改密码」进入 ?tab=password 时，加载完成后滚动到对应分区
+  if (activeSection.value !== 'basic') scrollToSection(activeSection.value)
+})
 </script>
 
 <style scoped>
 .profile-view {
   width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
 }
 
-/* 页内快速导航（侧栏折叠时的兜底入口） */
-.profile-nav {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
-}
-.deactivate-ack {
-  margin-top: var(--space-3);
-  white-space: normal;
-  height: auto;
-  align-items: flex-start;
-}
-
-/* 内容区收窄，避免基本资料横向铺得过开 */
-.panel {
-  max-width: 760px;
-}
-
-/* ===== 头像区（并入基本资料顶部） ===== */
-.avatar-head {
+/* ===== 身份摘要：头像 + 昵称 + 角色 + 邮箱 / 注册时间 ===== */
+.profile-hero { margin-bottom: 14px; }
+.profile-hero :deep(.el-card__body) {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-1) 0 var(--space-4);
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 12px 18px;
 }
+.hero-main {
+  display: flex;
+  flex: 1 1 300px;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.hero-user { flex: 1; min-width: 0; }
+.hero-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.avatar-name {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+.avatar-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.hero-avatar-btn { flex-shrink: 0; }
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  margin: 0;
+  padding-left: 18px;
+  border-left: 1px solid var(--border-light);
+}
+.meta-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.meta-item dt { font-size: 12px; color: var(--color-text-muted); }
+.meta-item dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
 .avatar-preview {
   position: relative;
-  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
+  background: transparent;
   line-height: 0;
+  cursor: pointer;
+}
+.avatar-preview:focus-visible {
+  outline: 2px solid var(--brand-400, #7c9ef9);
+  outline-offset: 3px;
 }
 .avatar-preview :deep(.el-avatar) {
   background: var(--gradient-brand);
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 700;
   box-shadow: 0 0 0 3px var(--brand-50), 0 8px 18px -8px rgba(79, 110, 247, .55);
 }
@@ -559,85 +571,128 @@ onMounted(load)
   position: absolute;
   right: -2px;
   bottom: -2px;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   background: var(--brand-500, #4f6ef7);
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
-  border: 2px solid #fff;
+  font-size: 12px;
+  border: 2px solid var(--bg-card);
   box-shadow: 0 2px 6px rgba(0, 0, 0, .18);
 }
-.avatar-info { flex: 1; min-width: 0; }
-.avatar-name {
+
+/* ===== 基本资料 + 账号安全：两列铺满，窄屏自动堆叠 ===== */
+.profile-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(340px, .95fr);
+  gap: 16px;
+  align-items: stretch;
+}
+.profile-card {
+  height: 100%;
+  margin-bottom: 0;
+  scroll-margin-top: 14px;
+}
+.profile-card :deep(.el-card__body) { padding: 15px 20px; }
+
+.panel-head { margin-bottom: 12px; }
+.panel-title {
+  margin: 0;
   font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+.panel-desc {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+.profile-form :deep(.el-form-item) { margin-bottom: 12px; }
+.profile-form :deep(.el-form-item__label),
+.pwd-form :deep(.el-form-item__label) {
+  height: auto;
+  padding: 0 0 4px;
+  line-height: 1.4;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+}
+.form-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-light);
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
 }
-.avatar-sub {
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--color-text-muted);
-}
-
-/* ===== 账号信息 ===== */
-.identity {
+.bio-field { margin-top: var(--space-1); }
+.form-actions {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: var(--space-2);
-}
-.identity-row {
-  display: flex;
+  justify-content: flex-end;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 13px;
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-soft);
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
 }
-.identity-label { font-size: 12.5px; color: var(--color-text-muted); }
-.identity-value {
-  font-weight: 500;
+.form-actions :deep(.el-button) { min-width: 84px; }
+
+/* ===== 账号安全 ===== */
+.security-card { scroll-margin-top: 14px; }
+.security-section { scroll-margin-top: 14px; }
+.security-section + .security-section {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-light);
+}
+.sub-title {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
+.pwd-alert {
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+}
+.pwd-form :deep(.el-form-item) { margin-bottom: 12px; }
+.pwd-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+.pwd-actions :deep(.el-button) { min-width: 104px; }
 
-/* ===== 密码管理 ===== */
-.pwd-alert { margin-bottom: var(--space-4); border-radius: var(--radius-sm); }
-.pwd-form { max-width: 460px; }
-
-/* ===== 注销账号 ===== */
 .danger-zone {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
   border: 1px solid rgba(245, 108, 108, .3);
   border-radius: var(--radius-sm);
   background: rgba(245, 108, 108, .06);
 }
-.danger-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.danger-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
 .danger-desc {
-  margin-top: 4px;
+  margin-top: 3px;
   font-size: 12.5px;
+  line-height: 1.55;
   color: var(--color-text-muted);
-  max-width: 460px;
-}
-
-/* ===== 表单 ===== */
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
 }
 
 /* ===== 更换头像弹窗 ===== */
@@ -676,7 +731,8 @@ onMounted(load)
   opacity: 0;
   transition: opacity .18s ease, background .18s ease;
 }
-.av-dialog-preview.has-image:hover .av-dialog-del {
+.av-dialog-preview.has-image:hover .av-dialog-del,
+.av-dialog-preview.has-image:focus-within .av-dialog-del {
   opacity: 1;
   background: rgba(0, 0, 0, .38);
 }
@@ -691,7 +747,7 @@ onMounted(load)
 .av-dialog-actions :deep(.av-upload) { display: inline-block; }
 .av-dialog-actions :deep(.av-upload .el-button) { min-width: 120px; }
 
-/* ===== 注销确认弹窗 ===== */
+/* ===== 停用确认弹窗 ===== */
 .deactivate-body {
   display: flex;
   flex-direction: column;
@@ -708,5 +764,34 @@ onMounted(load)
   font-size: 13px;
   line-height: 1.6;
   color: var(--color-text-muted);
+}
+.deactivate-ack {
+  margin-top: var(--space-3);
+  white-space: normal;
+  height: auto;
+  align-items: flex-start;
+}
+
+/* ===== 响应式：平板及以下单列，手机上表单再降为单列 ===== */
+@media (max-width: 960px) {
+  .profile-grid { grid-template-columns: minmax(0, 1fr); }
+  .profile-card { height: auto; }
+}
+@media (max-width: 700px) {
+  .profile-hero :deep(.el-card__body) { padding: 14px; gap: 12px 16px; }
+  .hero-meta {
+    width: 100%;
+    padding-left: 0;
+    border-left: none;
+  }
+  .profile-card :deep(.el-card__body) { padding: 14px; }
+}
+@media (max-width: 560px) {
+  .hero-main { flex-wrap: wrap; }
+  .hero-avatar-btn { width: 100%; }
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-actions { justify-content: stretch; }
+  .form-actions :deep(.el-button) { flex: 1; }
+  .pwd-actions :deep(.el-button) { width: 100%; }
 }
 </style>

@@ -3,12 +3,16 @@
     :model-value="modelValue"
     :append-to-body="draftMode"
     :title="draftMode ? '编辑草稿' : question ? '编辑题目' : '新增题目'"
-    width="720px"
+    :width="isMobile ? '94%' : '720px'"
     :close-on-click-modal="false"
     :before-close="handleBeforeClose"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <el-form label-width="96px" :disabled="generating">
+    <el-form
+      :label-position="isMobile ? 'top' : 'right'"
+      :label-width="isMobile ? 'auto' : '96px'"
+      :disabled="generating"
+    >
       <el-form-item label="题型">
         <el-radio-group v-model="form.q_type" :disabled="!!question">
           <el-radio v-for="t in QUESTION_TYPES" :key="t.value" :value="t.value">{{ t.label }}</el-radio>
@@ -20,8 +24,8 @@
 
       <template v-if="form.q_type === 'SINGLE' || form.q_type === 'MULTI'">
         <el-form-item v-for="(opt, idx) in form.options" :key="opt.key" :label="`选项 ${opt.key}`">
-          <div class="opt-row">
-            <el-input v-model="opt.text" placeholder="选项内容" />
+          <div class="opt-row option-row">
+            <el-input v-model="opt.text" :placeholder="`选项 ${opt.key} 内容`" />
             <el-button :icon="Delete" text type="danger" :disabled="form.options.length <= 2" @click="removeOption(idx)" />
           </div>
         </el-form-item>
@@ -49,10 +53,18 @@
           description="每空必须填写参考答案。学生提交后进入「批改」队列，由你逐题给分（可给部分分 0~100）。"
         />
         <el-form-item v-for="(b, idx) in form.blanks" :key="b.key" :label="b.label">
-          <div class="opt-row">
+          <div class="opt-row blank-row">
             <el-input v-model="b.answer" placeholder="参考答案（必填）" />
             <el-input v-model="b.hint" placeholder="空位提示（可选，如：单位 kg）" />
-            <el-input-number v-model="b.score" :min="0" :max="100" :step="5" controls-position="right" style="width: 120px" />
+            <el-input-number
+              v-model="b.score"
+              :min="0"
+              :max="100"
+              :step="5"
+              controls-position="right"
+              aria-label="本空分值"
+              style="width: 120px"
+            />
             <el-button :icon="Delete" text type="danger" :disabled="form.blanks.length <= 1" @click="removeBlank(idx)" />
           </div>
         </el-form-item>
@@ -93,7 +105,7 @@
         </el-select>
       </el-form-item>
       <el-form-item v-if="!draftMode" label="关联知识点">
-        <div class="opt-row">
+        <div class="opt-row kp-row">
           <el-select v-model="form.kp_id" placeholder="可选：关联图谱知识点（用于推荐练题）" clearable filterable style="flex: 1">
             <el-option v-for="n in kpOptions" :key="n.id" :label="n.label" :value="n.id" />
           </el-select>
@@ -120,7 +132,7 @@
   </el-dialog>
 
   <!-- 单题知识点候选（三层证据 + 融合打分） -->
-  <el-dialog v-model="kpCandVisible" title="知识点自动标注建议" width="640px">
+  <el-dialog v-model="kpCandVisible" title="知识点自动标注建议" :width="isMobile ? '94%' : '640px'">
     <el-alert
       v-if="kpCandMeta"
       class="coverage-alert"
@@ -137,10 +149,10 @@
           <el-tag v-if="row.category" size="small" effect="plain" class="kp-tag">{{ row.category }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="分数" width="80">
+      <el-table-column v-if="!isMobile" label="分数" width="80">
         <template #default="{ row }">{{ row.score }}</template>
       </el-table-column>
-      <el-table-column label="置信度" width="90">
+      <el-table-column v-if="!isMobile" label="置信度" width="90">
         <template #default="{ row }">
           <el-tag
             size="small"
@@ -156,7 +168,7 @@
           <span v-if="row.graph_only" class="kp-src">仅关系推断</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="86" fixed="right">
+      <el-table-column label="操作" width="86" :fixed="isMobile ? false : 'right'">
         <template #default="{ row }">
           <el-button size="small" type="primary" @click="adoptCandidate(row)">采纳</el-button>
         </template>
@@ -179,6 +191,7 @@ import { Delete, Plus } from '@element-plus/icons-vue'
 import { api } from '../../api'
 import { QUESTION_TYPES } from '../../utils/question'
 import { useLatestRequest } from '../../composables/useLatestRequest'
+import { useMediaQuery } from '../../composables/useMediaQuery'
 
 const props = defineProps({
   courseId: { type: [String, Number], required: true },
@@ -192,6 +205,9 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:modelValue', 'submit'])
+
+// 窄屏（手机/竖屏平板）：弹窗改 94% 宽、标签置顶，选项/填空编辑器逐行堆叠
+const isMobile = useMediaQuery('(max-width: 700px)')
 
 const form = reactive({
   q_type: 'SINGLE', stem: '', analysis: '', difficulty: 3, kp_id: '', document_id: '',
@@ -493,5 +509,18 @@ function adoptCandidate(row) {
   margin-right: 8px;
   color: var(--text-secondary);
   font-size: 12.5px;
+}
+
+/* ===== 移动端 / 窄屏编辑体验 ===== */
+@media (max-width: 700px) {
+  .opt-row { flex-wrap: wrap; }
+  .option-row { align-items: flex-start; }
+  .option-row > .el-input { flex: 1; min-width: 0; }
+  .blank-row > .el-input { flex: 1 1 100%; }
+  .blank-row > .el-input-number { flex: 1; width: auto !important; min-width: 0; }
+  .kp-row > .el-select { flex: 1 1 100% !important; width: 100% !important; min-width: 0; }
+  .kp-row > .el-button { flex: 1 1 100%; margin-left: 0; }
+  .class-note { display: block; margin-top: 4px; line-height: 1.6; }
+  :deep(.el-dialog__body) { padding: 12px 16px; }
 }
 </style>

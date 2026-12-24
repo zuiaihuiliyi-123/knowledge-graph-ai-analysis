@@ -128,7 +128,7 @@ const rows = computed(() => (props.steps || []).map((seg, index) => {
 }
 .chain-node.state-recommended { border-left-color: var(--color-warning); }
 .chain-node.state-unlearned {
-  border-left-color: #dcdfe6;
+  border-left-color: var(--border-color, #dcdfe6);
   opacity: 0.82;
 }
 .chain-icon {
