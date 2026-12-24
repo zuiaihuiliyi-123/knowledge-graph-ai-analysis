@@ -101,18 +101,22 @@ class PathRecommender:
 
     @staticmethod
     def get_prerequisites(knowledge_name: str, course_id=None, document_id=None,
-                          allowed_ids: List[int] = None) -> List[dict]:
+                          allowed_ids: List[int] = None, kp_id=None) -> List[dict]:
         """
         获取某个知识点的所有前置知识（递归），沿 PRECEDES 入边向上遍历。
         若没有 PRECEDES 前置，则降级返回其 CONTAINS 上层概念（建议先了解）。
         每个结果携带 reason 字段，供前端区分展示。
+
+        传 kp_id 时以节点主键定位目标（同名知识点跨文档互不串档）；未传时保留
+        原有按名称查询的兼容行为。
         """
         cid = _coerce_id(course_id)
         did = _coerce_id(document_id)
         if _empty_scope(cid, allowed_ids):
             return []
 
-        target, tp, _ = _node(cid, did, "n", [("name", knowledge_name)], allowed_ids)
+        target_filter = [("kp_id", kp_id)] if kp_id else [("name", knowledge_name)]
+        target, tp, _ = _node(cid, did, "n", target_filter, allowed_ids)
         prereq, pp, pw = _node(cid, did, "prereq", (), allowed_ids)
 
         records = db.query(
@@ -268,10 +272,12 @@ class PathRecommender:
 
     @staticmethod
     def get_learning_path(target_knowledge: str, course_id=None, document_id=None,
-                          allowed_ids: List[int] = None) -> dict:
+                          allowed_ids: List[int] = None, kp_id=None) -> dict:
         """
         生成到达目标知识点的学习路径（可能有多个），沿 PRECEDES 从根节点（无前置）走到目标节点。
         若目标点没有 PRECEDES 路径，则降级返回该点本身 + 其 RELATED_TO 相关概念，供前端提示。
+
+        传 kp_id 时以节点主键定位目标，避免跨文档同名知识点串档。
 
         返回 {"paths": [...], "fallback": bool, "target": dict|None,
               "related": [...], "reason": str|None}
@@ -282,8 +288,9 @@ class PathRecommender:
         if _empty_scope(cid, allowed_ids):
             return empty
 
+        target_filter = [("kp_id", kp_id)] if kp_id else [("name", target_knowledge)]
         start, sp_, _ = _node(cid, did, "start", (), allowed_ids)
-        target, tp, _ = _node(cid, did, "target", [("name", target_knowledge)], allowed_ids)
+        target, tp, _ = _node(cid, did, "target", target_filter, allowed_ids)
         incoming, ip, _ = _node(cid, did, "pre", (), allowed_ids)
 
         # 路径上的每个节点都必须在允许课程内（未指定 course_id 时才附加该条件）
@@ -315,7 +322,7 @@ class PathRecommender:
             return {"paths": paths, "fallback": False, "target": None, "related": [], "reason": None}
 
         # 降级：查目标点本身 + RELATED_TO 相关概念
-        n, np_, nw = _node(cid, did, "n", [("name", target_knowledge)], allowed_ids)
+        n, np_, nw = _node(cid, did, "n", target_filter, allowed_ids)
         m, mp_, mw = _node(cid, did, "m", (), allowed_ids)
 
         target_recs = db.query(

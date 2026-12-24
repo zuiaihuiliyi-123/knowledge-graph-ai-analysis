@@ -749,7 +749,14 @@ async function onDocumentChange() {
 // ---------------- 导航 / 工具 ----------------
 
 function goBack() {
-  if (from === 'mastery') return router.push({ name:'mastery', query:{course_id:courseId, goal:route.query.goal} })
+  if (from === 'mastery') {
+    // 从掌握度页面进入讲义时保留了目标、知识点与旧链接的资料上下文，返回时一并带回。
+    const query = { course_id: courseId }
+    if (route.query.goal) query.goal = route.query.goal
+    if (route.query.kp_id) query.kp_id = route.query.kp_id
+    if (route.query.document_id) query.document_id = route.query.document_id
+    return router.push({ name: 'mastery', query })
+  }
   if (from === 'study-home') return router.push({ name: 'study-home' })
   // 从图谱管理进来的，回到原文档的图谱——否则读完原文再想改知识点，
   // 得从文档列表重新点一遍课程和文档。docId 用当前值：阅读器内换过文档时

@@ -25,6 +25,19 @@ function homeFor(role) {
 // 管理员与教师/学生共用的页面：个人中心与修改密码对三种角色都成立
 const SHARED_AUTHED_ROUTES = new Set(['profile', 'change-password'])
 
+// 旧「学习路径推荐」链接：/student?tab=path，统一收敛到 /mastery。
+// 只搬运新页面能够识别的上下文（课程、资料、目标知识点），不保留会造成歧义的 tab。
+const LEGACY_PATH_QUERY_KEYS = ['course_id', 'document_id', 'goal', 'kp_id']
+function legacyPathQuery(query) {
+  const preserved = {}
+  for (const key of LEGACY_PATH_QUERY_KEYS) {
+    const value = query[key]
+    if (value == null || value === '') continue
+    preserved[key] = String(Array.isArray(value) ? value[0] : value)
+  }
+  return preserved
+}
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -153,6 +166,10 @@ const router = createRouter({
       name: 'student',
       component: () => import('../views/StudentView.vue'),
       meta: { title: '学习空间' },
+      // 历史书签 / 旧侧栏链接：学习路径推荐已并入「掌握度与路径」，跳转时保留课程等上下文。
+      beforeEnter: (to) => (to.query.tab === 'path'
+        ? { name: 'mastery', query: legacyPathQuery(to.query) }
+        : true),
     },
     {
       // 文档在线阅读器：独立整页（不走主框架布局），需要高度占满屏幕

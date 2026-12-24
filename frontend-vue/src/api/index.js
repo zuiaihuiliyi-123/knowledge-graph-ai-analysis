@@ -15,7 +15,7 @@ export const api = {
   readMessages: keys => request.post('/api/v1/study/messages/read', { keys }),
   announce: (cid, body) => request.post('/api/v1/study/courses/'+cid+'/announcements', body),
   withdrawAnnouncement: m => request.post('/api/v1/study/courses/'+m.course_id+'/announcements/'+m.announcement_id+'/withdraw'),
-  mastery: (cid, goal) => request.get('/api/v1/study/courses/'+cid+'/mastery', { params: { goal } }),
+  mastery: (cid, goal, options = {}) => request.get('/api/v1/study/courses/'+cid+'/mastery', { params: { goal }, ...options }),
   gradebook: (cid, term) => request.get('/api/v1/study/courses/'+cid+'/gradebook',{ params:{term} }),
   saveGradebook: (cid, data) => request.post('/api/v1/study/courses/'+cid+'/gradebook',data),
   remind: t => request.post(workPath(t)+'/remind'),
@@ -241,15 +241,22 @@ export const api = {
       course_id: courseId || null,
       document_id: documentId || null,
     }, { ...options }),
-  pathToTarget: (target, courseId, documentId, options = {}) =>
+  // kp_id 用于跨文档同名知识点精确定位；不传时保持原有按名称查询的兼容行为。
+  pathToTarget: (target, courseId, documentId, options = {}, kpId = null) =>
     request.post('/api/v1/learning-path/path-to-target', {
       target,
-      course_id: courseId || null,
-      document_id: documentId || null,
+      // 后端 schema 的 id 字段是字符串；课程列表返回的 course_id 是数字，这里统一转换。
+      course_id: courseId ? String(courseId) : null,
+      document_id: documentId ? String(documentId) : null,
+      kp_id: kpId ? String(kpId) : null,
     }, { ...options }),
-  getPrerequisites: (name, courseId, documentId, options = {}) =>
+  getPrerequisites: (name, courseId, documentId, options = {}, kpId = null) =>
     request.get(`/api/v1/learning-path/prerequisites/${encodeURIComponent(name)}`, {
-      params: { course_id: courseId || undefined, document_id: documentId || undefined },
+      params: {
+        course_id: courseId || undefined,
+        document_id: documentId || undefined,
+        kp_id: kpId || undefined,
+      },
       ...options,
     }),
 

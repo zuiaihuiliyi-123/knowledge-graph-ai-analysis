@@ -117,7 +117,7 @@ flowchart LR
 │   │   ├── stores/              # Pinia 状态
 │   │   ├── views/               # 教师端 / 学生端 / 课程中心 / 管理员端
 │   │   └── main.js
-│   ├── tests/                   # Playwright 端到端测试（14 个 spec）
+│   ├── tests/                   # Playwright 端到端测试（19 个 spec）
 │   ├── vite.config.js           # 开发代理 /api、/health → :8000
 │   ├── eslint.config.js         # ESLint 扁平配置
 │   └── playwright.config.ts
@@ -333,7 +333,7 @@ cd frontend-vue && npm run lint
 npm run build
 ```
 
-- 后端共 **74 个 `test_*.py`** 验证脚本与 **13 个 `eval_*.py`** 评测脚本；前端有 **15 个 Playwright spec**
+- 后端共 **74 个 `test_*.py`** 验证脚本与 **13 个 `eval_*.py`** 评测脚本；前端有 **19 个 Playwright spec**
 - **CI**（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在每次 push / PR 执行：后端 ruff + `import app.main` 冒烟，前端 ESLint + `vite build`
 - ⚠️ 多数验证脚本会**真实写入** `app.db` 与 Neo4j（创建账号、课程、节点后自行清理）。建议在专用环境运行，跑完核对数据是否复原；因此它们**不放进 CI**
 - 评测运行步骤见 [评测运行简明教程](docs/评测运行简明教程.md)

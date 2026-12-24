@@ -51,14 +51,14 @@ cd frontend-vue && npm run lint           # ESLint；npm run lint:fix 可自动�
 curl http://localhost:8000/health
 ```
 
-**验证手段**——`backend/tests/` 有 pytest 套件（379 用例，零外部依赖），另有成体系的手工验证脚本：
+**验证手段**——`backend/tests/` 有 pytest 套件（383 用例，零外部依赖），另有成体系的手工验证脚本：
 
 | 类型 | 位置 | 说明 |
 |---|---|---|
 | 单元/集成测试 | `backend/tests/` | `python -m pytest backend/tests -q`；conftest 强制 `DB_BACKEND=sqlite` + 临时库，不碰真实 MySQL |
 | 端到端验证脚本 | `backend/test_*.py` | 自带断言、输出 `通过 N/M`，直接 `python test_xxx.py` 运行。多数会**真写关系库与 Neo4j 并自清** |
 | 评测脚本 | `backend/eval_*.py` | 知识抽取准确率 / ANN 对比 / 布隆过滤器等，只读，结果落 `backend/eval_data/*.json` |
-| 前端 e2e | `frontend-vue/tests/*.spec.ts` | Playwright，14 个 spec |
+| 前端 e2e | `frontend-vue/tests/*.spec.ts` | Playwright，19 个 spec |
 | 静态检查 | `pyproject.toml` + `frontend-vue/eslint.config.js` | `ruff check .`（Pyflakes + 语法错误）与 `npm run lint`（ESLint error 级） |
 | CI | `.github/workflows/ci.yml` | 后端 ruff + `import app.main` 冒烟；前端 lint + `vite build`。不连 Neo4j / LLM |
 

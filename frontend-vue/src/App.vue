@@ -264,7 +264,7 @@ import { ElMessageBox } from 'element-plus'
 import zhCn from 'element-plus/dist/locale/zh-cn.mjs'
 import {
   HomeFilled, DataAnalysis, Reading, User, UserFilled, EditPen, Notebook, Compass, Fold, Expand, SwitchButton, Share,
-  Lock, Folder, Monitor, Document, Guide, Star, Connection, ChatDotRound, ArrowDown,
+  Lock, Folder, Monitor, Document, Star, Connection, ChatDotRound, ArrowDown,
   Menu, Close,
   OfficeBuilding, Bell, Aim, School, Calendar,
 } from '@element-plus/icons-vue'
@@ -395,7 +395,6 @@ const studentMenu = [
       { path: '/student?tab=documents', title: '课程文档', icon: Reading },
       { path: '/student?tab=browse', title: '图谱浏览', icon: Compass },
       { path: '/student?tab=qa', title: '智能问答', icon: ChatDotRound },
-      { path: '/student?tab=path', title: '学习路径推荐', icon: Guide },
       { path: '/student?tab=favorites', title: '收藏夹', icon: Star },
       { path: '/student?tab=practice', title: '做题练习', icon: Notebook },
     ],
@@ -420,7 +419,7 @@ const menuItems = computed(() => {
   if (store.role === 'admin') return adminMenu
   const menu = store.role === 'teacher' ? teacherMenu : studentMenu
   if (!store.learningDemo) return menu
-  const available = item => !['/teacher?tab=preview', '/student?tab=browse', '/student?tab=qa', '/student?tab=path'].includes(item.path)
+  const available = item => !['/teacher?tab=preview', '/student?tab=browse', '/student?tab=qa'].includes(item.path)
   return menu.filter(available).map(item => item.children
     ? { ...item, children: item.children.filter(available) } : item)
 })
@@ -428,7 +427,7 @@ const menuItems = computed(() => {
 // 收藏的旧链接也应回到可用页面，避免演示版停留在隐藏的标签页。
 watch(() => [store.learningDemo, route.path, route.query.tab], ([demo, path, tab]) => {
   if (!demo) return
-  if (path === '/student' && ['qa', 'browse', 'path'].includes(tab)) {
+  if (path === '/student' && ['qa', 'browse'].includes(tab)) {
     router.replace({ path, query: { ...route.query, tab: 'documents' } })
   } else if (path === '/teacher' && ['preview', 'edit'].includes(tab)) {
     router.replace({ path, query: { ...route.query, tab: 'courses' } })
@@ -445,7 +444,7 @@ const activeMenu = computed(() => {
   if (route.path === '/student') {
     const map = {
       documents: '/student?tab=documents', browse: '/student?tab=browse', qa: '/student?tab=qa',
-      path: '/student?tab=path', favorites: '/student?tab=favorites', practice: '/student?tab=practice',
+      favorites: '/student?tab=favorites', practice: '/student?tab=practice',
     }
     return map[route.query.tab] || '/student'
   }
@@ -489,7 +488,7 @@ function tabTitle(t) {
   return { courses: '我的课程', documents: '课程文档', preview: '图谱管理', edit: '图谱管理', monitor: '教学监测', questions: '题库管理', grading: '主观题批改', members: '学生管理' }[t] || ''
 }
 function studentTabTitle(t) {
-  return { overview: '学习总览', documents: '课程文档', browse: '图谱浏览', qa: '智能问答', path: '学习路径推荐', favorites: '收藏夹', practice: '做题练习' }[t] || ''
+  return { overview: '学习总览', documents: '课程文档', browse: '图谱浏览', qa: '智能问答', favorites: '收藏夹', practice: '做题练习' }[t] || ''
 }
 
 // 无头像时回退的首字母：取自侧栏展示的同一个名字（昵称 > 真实姓名 > 用户名），
