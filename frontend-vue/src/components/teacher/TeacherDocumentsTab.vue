@@ -1,7 +1,7 @@
 <template>
   <div>
     <TeacherCoursePicker
-      v-if="!courseId"
+      v-if="!courseId && !embedded"
       description="请先选择要管理文档的课程"
       :courses="courses"
       :model-value="courseId"
@@ -12,8 +12,9 @@
       @create="emit('create-course')"
     />
 
-    <template v-else>
+    <template v-else-if="courseId">
       <TeacherContextBar
+        v-if="!embedded"
         back-text="返回课程列表"
         :course-name="courseName"
         :course-code="courseCode"
@@ -22,7 +23,11 @@
         show-switcher
         @back="emit('back')"
         @update:course-id="emit('update:courseId', $event)"
-      />
+      >
+        <template #actions>
+          <el-button size="small" type="primary" plain @click="emit('academic')">教学管理</el-button>
+        </template>
+      </TeacherContextBar>
 
       <!-- 批量上传入口（上传到当前课程，每份文档独立解析/抽取/建图） -->
       <el-card class="page-card upload-card">
@@ -264,6 +269,8 @@ import {
 } from '../../utils/documentStatus'
 
 const props = defineProps({
+  /** 嵌入「教学管理 → 教学资源」时隐藏自带的课程选择器与上下文栏 */
+  embedded: { type: Boolean, default: false },
   active: { type: Boolean, default: false },
   courses: { type: Array, default: () => [] },
   courseId: { type: [String, Number], default: '' },
@@ -275,7 +282,7 @@ const props = defineProps({
   refreshDocuments: { type: Function, required: true },
 })
 
-const emit = defineEmits(['update:courseId', 'back', 'read', 'monitor', 'create-course', 'go-courses'])
+const emit = defineEmits(['update:courseId', 'back', 'read', 'monitor', 'create-course', 'go-courses', 'academic'])
 
 const {
   uploadFileList,

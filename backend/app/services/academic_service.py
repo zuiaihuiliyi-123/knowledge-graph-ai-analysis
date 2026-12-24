@@ -1,8 +1,11 @@
 """教学管理与教务业务（成员 C）。
 
-覆盖：学期管理与课程归档、班级/分班/学生名单（Excel 导入导出）、学生分组、
+覆盖：学期管理与课程归档、学生名单（Excel 导入导出）、学生分组、
 课程章节与教学进度、教学资源、学生请假/补交/特殊截止时间、题库 Excel 导入、
 试卷组卷、课堂签到、课堂互动。
+
+教学管理只针对单门课程（课程班）的名单与分组：教师无班级管理权限，
+发布范围仅支持全体学生 / 分组 / 指定学生，不提供跨课程的行政班级管理。
 
 约定：业务失败统一抛 `AcademicError(code, message)`，由 `api/academic.py` 包装为
 `error(code, message)`；权限判定统一复用 `core/permissions.Permissions`。
@@ -182,7 +185,6 @@ def course_overview(user: dict, course_id: int) -> dict:
         "archived": bool(archive_at),
         "counts": {
             "students": len(sql_db.roster_user_ids(course_id)),
-            "classes": len(sql_db.list_classes(course_id)),
             "groups": len(sql_db.list_groups(course_id)),
             "chapters": len(sql_db.list_chapters(course_id)),
             "resources": len(resources),
@@ -191,92 +193,21 @@ def course_overview(user: dict, course_id: int) -> dict:
     }
 
 
-# ==================== 班级 / 名单 / 分班 ====================
+# ==================== 学生名单与分组（仅限单门课程的课程班） ====================
 
-def list_classes(user: dict, course_id: int) -> dict:
+def roster(user: dict, course_id: int, keyword: str = None) -> dict:
     _manage(course_id, user)
-    return {"classes": sql_db.list_classes(course_id)}
-
-
-def _class_guard(user: dict, class_id: int):
-    row = sql_db.get_class(class_id)
-    if not row:
-        _fail(2002, "班级不存在")
-    perm = _manage(row["course_id"], user)
-    _active(perm["course"])
-    return row
-
-
-def create_class(user: dict, course_id: int, body) -> dict:
-    perm = _manage(course_id, user)
-    _active(perm["course"])
-    name = (body.name or "").strip()
-    if not (1 <= len(name) <= 30):
-        _fail(4001, "班级名称长度需在 1-30 个字符之间")
-    if sql_db.get_class_by_name(course_id, name):
-        _fail(4009, f"班级「{name}」已存在")
-    class_id = sql_db.create_class(course_id, name, (body.description or "").strip() or None)
-    return {"class_id": class_id}
-
-
-def update_class(user: dict, class_id: int, body) -> dict:
-    row = _class_guard(user, class_id)
-    fields = {}
-    if getattr(body, "name", None) is not None:
-        name = body.name.strip()
-        if not (1 <= len(name) <= 30):
-            _fail(4001, "班级名称长度需在 1-30 个字符之间")
-        dup = sql_db.get_class_by_name(row["course_id"], name)
-        if dup and dup["class_id"] != class_id:
-            _fail(4009, f"班级「{name}」已存在")
-        fields["name"] = name
-    if getattr(body, "description", None) is not None:
-        fields["description"] = body.description.strip() or None
-    sql_db.update_class(class_id, **fields)
-    return {"class_id": class_id}
-
-
-def delete_class(user: dict, class_id: int) -> dict:
-    _class_guard(user, class_id)
-    sql_db.delete_class(class_id)
-    return {"deleted": True}
-
-
-def assign_class_members(user: dict, class_id: int, user_ids: list) -> dict:
-    row = _class_guard(user, class_id)
-    ids = _int_list(user_ids)
-    if not ids:
-        _fail(4001, "请选择要分班的学生")
-    roster = sql_db.roster_user_ids(row["course_id"])
-    invalid = [uid for uid in ids if uid not in roster]
-    if invalid:
-        _fail(4001, "所选学生不在本课程的已通过名单中")
-    count = sql_db.assign_class_members(class_id, row["course_id"], ids)
-    return {"assigned": count}
-
-
-def remove_class_member(user: dict, class_id: int, user_id: int) -> dict:
-    _class_guard(user, class_id)
-    removed = sql_db.remove_class_member(class_id, user_id)
-    return {"removed": bool(removed)}
-
-
-def roster(user: dict, course_id: int, keyword: str = None, class_id=None,
-           unassigned: bool = False) -> dict:
-    _manage(course_id, user)
-    return {"students": sql_db.list_roster(course_id, keyword=keyword, class_id=class_id,
-                                            unassigned=unassigned)}
+    return {"students": sql_db.list_roster(course_id, keyword=keyword)}
 
 
 # ---------- 学生名单 Excel 导入 / 导出 ----------
 
-_ROSTER_HEADERS = ("学号", "姓名", "用户名（可选）", "班级（可选）", "邮箱（可选）")
+_ROSTER_HEADERS = ("学号", "姓名", "用户名（可选）", "邮箱（可选）")
 
 _ROSTER_HEADER_MAP = {
     "学号": "student_no", "student_no": "student_no", "studentno": "student_no",
     "姓名": "name", "name": "name", "真实姓名": "name",
     "用户名": "username", "username": "username", "账号": "username", "登录名": "username",
-    "班级": "class_name", "班级名称": "class_name", "class_name": "class_name", "classname": "class_name",
     "邮箱": "email", "email": "email", "e-mail": "email",
 }
 
@@ -326,14 +257,14 @@ def _workbook(headers: tuple, rows: list, instructions: list = None) -> Workbook
 def roster_template() -> bytes:
     wb = _workbook(
         _ROSTER_HEADERS,
-        [["20260001", "张三", "zhangsan", "计科1班", "zhangsan@example.com"]],
+        [["20260001", "张三", "zhangsan", "zhangsan@example.com"]],
         instructions=[
             "填写说明：",
             "1. 第一行为表头，请勿修改列名；从第二行开始填写学生信息，每行一名学生。",
             "2. 学号、姓名建议填写；学号或用户名至少填写一项用于识别学生。",
             "3. 用户名已存在时直接复用该账号；用户名不填时系统按学号自动生成。",
             "4. 新创建的学生账号使用系统生成的初始密码，首次登录需修改密码；导入结果会列出初始账号与密码。",
-            "5. 班级不填则只加入课程名单；填写的班级不存在时会自动创建并完成分班。",
+            "5. 名单只加入当前这一门课程的课程班，不影响其他课程。",
         ],
     )
     return _xlsx_bytes(wb)
@@ -344,7 +275,7 @@ def export_roster(user: dict, course_id: int) -> bytes:
     rows = sql_db.list_roster(course_id)
     data = [
         [r.get("student_no") or "", r.get("display_name") or "", r.get("username") or "",
-         r.get("class_name") or "", r.get("email") or ""]
+         r.get("email") or ""]
         for r in rows
     ]
     return _xlsx_bytes(_workbook(_ROSTER_HEADERS, data))
@@ -387,10 +318,7 @@ def import_roster(user: dict, course_id: int, data: bytes) -> dict:
         _fail(4001, "表头需包含「学号」或「用户名」列，请使用下载的模板")
 
     tenant_id = course.get("tenant_id") or 1
-    roster_ids = sql_db.roster_user_ids(course_id)
-    classes = {c["name"]: c["class_id"] for c in sql_db.list_classes(course_id)}
     created_users, initial_accounts, skipped = [], [], []
-    class_assignments: dict[int, list[int]] = {}
     seen = set()
     added = 0
 
@@ -403,7 +331,7 @@ def import_roster(user: dict, course_id: int, data: bytes) -> dict:
             return _cell_str(values[idx]) if idx is not None and idx < len(values) else ""
 
         student_no, name = get("student_no"), get("name")
-        username, class_name, email = get("username"), get("class_name"), get("email")
+        username, email = get("username"), get("email")
         if not student_no and not username:
             skipped.append({"row": line_no, "reason": "缺少学号或用户名"})
             continue
@@ -476,15 +404,6 @@ def import_roster(user: dict, course_id: int, data: bytes) -> dict:
                 "student_no": student_no, "display_name": name or login,
             })
             added += 1
-
-        roster_ids.add(uid)
-        if class_name:
-            if class_name not in classes:
-                classes[class_name] = sql_db.create_class(course_id, class_name[:30])
-            class_assignments.setdefault(classes[class_name], []).append(uid)
-
-    for class_id, uids in class_assignments.items():
-        sql_db.assign_class_members(class_id, course_id, uids)
 
     return {
         "total": added + len(skipped),
@@ -765,36 +684,28 @@ def download_resource(user: dict, resource_id: int):
 # ==================== 作业发布范围 / 补交 / 请假 / 特殊截止时间 ====================
 
 def resolve_targets(course_id: int, scope: str, target_ids) -> tuple:
-    """把发布范围解析为接收学生集合。
+    """把发布范围解析为接收学生集合（仅限当前课程班的名单内）。
 
-    返回 (recipients, scope, ids)：ALL 时 recipients=None（下发全体已通过学生）；
-    其它范围返回去重后的 user_id 集合；若范围内无有效学生则报错。
+    返回 (recipients, scope, ids)：ALL 时 recipients=None（下发本课程全体已通过学生）；
+    其它范围（GROUP / STUDENTS）返回去重后的 user_id 集合；范围内无有效学生则报错。
     """
     scope = (scope or "ALL").strip().upper()
     roster = sql_db.roster_user_ids(course_id)
     if scope == "ALL":
         return None, "ALL", []
-    if scope not in ("CLASS", "GROUP", "STUDENTS"):
-        _fail(4001, "发布范围不合法，仅支持 ALL / CLASS / GROUP / STUDENTS")
+    if scope not in ("GROUP", "STUDENTS"):
+        _fail(4001, "发布范围不合法，仅支持 ALL / GROUP / STUDENTS")
     ids = _int_list(target_ids)
     if not ids:
-        _fail(4001, "请选择要发布的班级、分组或学生")
+        _fail(4001, "请选择要发布的分组或学生")
     recipients = set()
-    if scope == "CLASS":
-        valid = {c["class_id"] for c in sql_db.list_classes(course_id)}
-        if any(i not in valid for i in ids):
-            _fail(4001, "所选班级不存在或不属于本课程")
-        for cid in ids:
-            rows = sql_db._query(
-                "SELECT user_id FROM t_class_member WHERE class_id = ?", (cid,))
-            recipients |= {r["user_id"] for r in rows}
-    elif scope == "GROUP":
+    if scope == "GROUP":
         valid = {g["group_id"] for g in sql_db.list_groups(course_id)}
         if any(i not in valid for i in ids):
             _fail(4001, "所选分组不存在或不属于本课程")
         for gid in ids:
             recipients |= set(sql_db.group_member_ids(gid))
-    else:  # STUDENTS
+    else:  # STUDENTS：仅限本课程班已通过名单内的学生
         recipients = set(ids)
     recipients &= roster
     if not recipients:

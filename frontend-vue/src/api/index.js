@@ -523,15 +523,7 @@ export const api = {
   archiveCourse: (cid) => request.post(`/api/v1/academic/courses/${cid}/archive`),
   unarchiveCourse: (cid) => request.post(`/api/v1/academic/courses/${cid}/unarchive`),
 
-  // 班级 / 名单 / 分组
-  listClasses: (cid) => request.get(`/api/v1/academic/courses/${cid}/classes`),
-  createClass: (cid, data) => request.post(`/api/v1/academic/courses/${cid}/classes`, data),
-  updateClass: (id, data) => request.put(`/api/v1/academic/classes/${id}`, data),
-  deleteClass: (id) => request.delete(`/api/v1/academic/classes/${id}`),
-  assignClassMembers: (id, userIds) =>
-    request.post(`/api/v1/academic/classes/${id}/members`, { user_ids: userIds }),
-  removeClassMember: (id, userId) =>
-    request.delete(`/api/v1/academic/classes/${id}/members/${userId}`),
+  // 名单与分组（仅限单门课程班；教师无班级管理权限，不再提供班级相关接口）
   getRoster: (cid, params = {}) =>
     request.get(`/api/v1/academic/courses/${cid}/roster`, { params }),
   rosterTemplate: (cid) =>

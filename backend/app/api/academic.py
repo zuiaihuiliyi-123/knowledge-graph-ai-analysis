@@ -2,8 +2,7 @@
 
 路由前缀 `/api/v1/academic`，覆盖：
 - 学期管理与课程归档（term / archive）
-- 班级、分班与学生名单（含 Excel 导入导出）
-- 学生分组（作业按班级/分组发布）
+- 学生名单（含 Excel 导入导出）与学生分组（教学管理仅面向单门课程的课程班名单）
 - 课程章节与教学进度
 - 教学资源（文件上传 / 外链）
 - 学生请假、补交策略与特殊截止时间
@@ -59,16 +58,6 @@ class TermUpdate(BaseModel):
 
 class CourseTerm(BaseModel):
     term_id: int | None = None
-
-
-class ClassCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=30)
-    description: str | None = None
-
-
-class ClassUpdate(BaseModel):
-    name: str | None = None
-    description: str | None = None
 
 
 class UserIds(BaseModel):
@@ -231,42 +220,11 @@ def course_overview(course_id: int, user: dict = Depends(require_teacher)):
     return _handle(svc.course_overview, user, course_id)
 
 
-# ==================== 班级 / 名单 / 分班 ====================
-
-@router.get("/courses/{course_id}/classes")
-def list_classes(course_id: int, user: dict = Depends(require_teacher)):
-    return _handle(svc.list_classes, user, course_id)
-
-
-@router.post("/courses/{course_id}/classes")
-def create_class(course_id: int, body: ClassCreate, user: dict = Depends(require_teacher)):
-    return _handle(svc.create_class, user, course_id, body)
-
-
-@router.put("/classes/{class_id}")
-def update_class(class_id: int, body: ClassUpdate, user: dict = Depends(require_teacher)):
-    return _handle(svc.update_class, user, class_id, body)
-
-
-@router.delete("/classes/{class_id}")
-def delete_class(class_id: int, user: dict = Depends(require_teacher)):
-    return _handle(svc.delete_class, user, class_id)
-
-
-@router.post("/classes/{class_id}/members")
-def assign_class_members(class_id: int, body: UserIds, user: dict = Depends(require_teacher)):
-    return _handle(svc.assign_class_members, user, class_id, body.user_ids)
-
-
-@router.delete("/classes/{class_id}/members/{user_id}")
-def remove_class_member(class_id: int, user_id: int, user: dict = Depends(require_teacher)):
-    return _handle(svc.remove_class_member, user, class_id, user_id)
-
+# ==================== 学生名单与分组（仅限单门课程的课程班） ====================
 
 @router.get("/courses/{course_id}/roster")
-def roster(course_id: int, keyword: str = Query(None), class_id: int = Query(None),
-           unassigned: bool = Query(False), user: dict = Depends(require_teacher)):
-    return _handle(svc.roster, user, course_id, keyword, class_id, unassigned)
+def roster(course_id: int, keyword: str = Query(None), user: dict = Depends(require_teacher)):
+    return _handle(svc.roster, user, course_id, keyword)
 
 
 @router.get("/courses/{course_id}/roster/template")

@@ -95,32 +95,18 @@ def test_terms_and_course_archive(client, ctx):
     assert all(t["term_id"] != term_id for t in call(client, "GET", "/terms", teacher)["terms"])
 
 
-# ==================== 班级 / 名单 / 分组 ====================
+# ==================== 名单与分组（仅限单门课程班） ====================
 
-def test_classes_roster_and_groups(client, ctx):
+def test_roster_and_groups(client, ctx):
     teacher, cid, s1, s2 = ctx["teacher"], ctx["cid"], ctx["s1"], ctx["s2"]
-    class_id = call(client, "POST", f"/courses/{cid}/classes", teacher,
-                    json={"name": "计科1班", "description": "一班"})["class_id"]
-    call(client, "POST", f"/courses/{cid}/classes", teacher, expected_code=4009,
-         json={"name": "计科1班"})
-
     roster = call(client, "GET", f"/courses/{cid}/roster", teacher)["students"]
     assert {r["user_id"] for r in roster} >= {s1["user_id"], s2["user_id"]}
-
-    call(client, "POST", f"/classes/{class_id}/members", teacher,
-         json={"user_ids": [s1["user_id"]]})
-    in_class = call(client, "GET", f"/courses/{cid}/roster", teacher,
-                    params={"class_id": class_id})["students"]
-    assert [r["user_id"] for r in in_class] == [s1["user_id"]]
-    assert in_class[0]["class_name"] == "计科1班"
-    unassigned = call(client, "GET", f"/courses/{cid}/roster", teacher,
-                      params={"unassigned": True})["students"]
-    assert s2["user_id"] in {r["user_id"] for r in unassigned}
-    assert s1["user_id"] not in {r["user_id"] for r in unassigned}
-
-    # 非法学生不能分班
-    call(client, "POST", f"/classes/{class_id}/members", teacher, expected_code=4001,
-         json={"user_ids": [999999]})
+    # 班级管理能力已移除：教师端不再提供班级相关接口
+    assert client.get(f"{BASE}/courses/{cid}/classes", headers=teacher["headers"]).status_code == 404
+    assert client.post(f"{BASE}/classes/1/members", headers=teacher["headers"],
+                       json={"user_ids": [s1["user_id"]]}).status_code == 404
+    # 名单只返回当前课程班的学生
+    assert {r["user_id"] for r in roster} == {s1["user_id"], s2["user_id"]}
 
     # 分组
     group_id = call(client, "POST", f"/courses/{cid}/groups", teacher,
@@ -136,12 +122,6 @@ def test_classes_roster_and_groups(client, ctx):
     call(client, "PUT", f"/groups/{group_id}", teacher, json={"name": "提高组"})
     call(client, "DELETE", f"/groups/{group_id}", teacher)
 
-    call(client, "PUT", f"/classes/{class_id}", teacher, json={"name": "计科2班"})
-    call(client, "DELETE", f"/classes/{class_id}/members/{s1['user_id']}", teacher)
-    assert call(client, "GET", f"/courses/{cid}/roster", teacher,
-                params={"unassigned": True}) is not None
-    call(client, "DELETE", f"/classes/{class_id}", teacher)
-
 
 def test_roster_excel_import_and_export(client, ctx):
     teacher, db, cid = ctx["teacher"], ctx["db"], ctx["cid"]
@@ -154,12 +134,12 @@ def test_roster_excel_import_and_export(client, ctx):
 
     wb = Workbook()
     ws = wb.active
-    ws.append(["学号", "姓名", "用户名（可选）", "班级（可选）", "邮箱（可选）"])
-    ws.append([f"2026{uuid.uuid4().hex[:5]}", "张三", new_username, "网络1班", "z3@example.com"])
-    ws.append([s1_no, "已有学生", "", "", ""])
-    ws.append(["2026999", "重复", new_username, "", ""])
-    ws.append(["", "", "", "", ""])
-    ws.append(["", "无标识", "", "", ""])
+    ws.append(["学号", "姓名", "用户名（可选）", "邮箱（可选）"])
+    ws.append([f"2026{uuid.uuid4().hex[:5]}", "张三", new_username, "z3@example.com"])
+    ws.append([s1_no, "已有学生", "", ""])
+    ws.append(["2026999", "重复", new_username, ""])
+    ws.append(["", "", "", ""])
+    ws.append(["", "无标识", "", ""])
     buf = io.BytesIO()
     wb.save(buf)
 
@@ -178,19 +158,20 @@ def test_roster_excel_import_and_export(client, ctx):
     assert profile["student_no"] and profile["real_name"] == "张三"
     roster = call(client, "GET", f"/courses/{cid}/roster", teacher)["students"]
     row = next(r for r in roster if r["user_id"] == created["user_id"])
-    assert row["class_name"] == "网络1班"
+    assert row["display_name"] == "张三" and row["email"] == "z3@example.com"
+    assert "class_id" not in row and "class_name" not in row
     # 初始密码可登录
     login = client.post("/api/v1/auth/login", json={"username": new_username,
                                                    "password": account["password"]})
     assert login.status_code == 200 and login.json()["code"] == 0
 
-    # 导出 xlsx
+    # 导出 xlsx（不含班级列）
     resp = client.get(f"{BASE}/courses/{cid}/roster/export", headers=teacher["headers"])
     assert resp.status_code == 200 and resp.headers["content-type"].startswith(XLSX)
     wb2 = load_workbook(io.BytesIO(resp.content))
     values = [[c.value for c in row] for row in wb2.active.iter_rows()]
-    assert values[0][0] == "学号"
-    assert any(r[1] == "张三" and r[3] == "网络1班" for r in values[1:])
+    assert values[0][:2] == ["学号", "姓名"] and len(values[0]) == 4
+    assert any(r[1] == "张三" and r[3] == "z3@example.com" for r in values[1:])
 
     template = client.get(f"{BASE}/courses/{cid}/roster/template", headers=teacher["headers"])
     assert template.status_code == 200 and template.headers["content-type"].startswith(XLSX)
@@ -237,29 +218,12 @@ def test_chapters_and_progress(client, ctx):
     call(client, "PUT", f"/chapters/{c1}", teacher, expected_code=4001, json={"progress": 120})
 
 
-# ==================== 分组发布 / 班级发布 ====================
+# ==================== 分组发布 / 指定学生发布 ====================
 
-def test_targeted_publish_by_class_and_group(client, ctx):
+def test_targeted_publish_by_group_and_students(client, ctx):
     teacher, db, cid, s1, s2 = ctx["teacher"], ctx["db"], ctx["cid"], ctx["s1"], ctx["s2"]
-    class_id = call(client, "POST", f"/courses/{cid}/classes", teacher,
-                    json={"name": "定向班"})["class_id"]
-    call(client, "POST", f"/classes/{class_id}/members", teacher,
-         json={"user_ids": [s1["user_id"]]})
     group_id = call(client, "POST", f"/courses/{cid}/groups", teacher,
                     json={"name": "补弱组", "user_ids": [s2["user_id"]]})["group_id"]
-
-    res = publish_homework(client, teacher, cid, [ctx["single"]],
-                           title="一班作业", target_scope="CLASS", target_ids=[class_id])
-    assert res["code"] == 0
-    class_task = res["data"]["task_id"]
-
-    home1 = client.get("/api/v1/study/home", headers=s1["headers"]).json()["data"]
-    home2 = client.get("/api/v1/study/home", headers=s2["headers"]).json()["data"]
-    assert class_task in [t["task_id"] for t in home1["tasks"]]
-    assert class_task not in [t["task_id"] for t in home2["tasks"]]
-    report = client.get(f"/api/v1/study/courses/{cid}/tasks/{class_task}/report",
-                        headers=teacher["headers"]).json()["data"]
-    assert [s["user_id"] for s in report["students"]] == [s1["user_id"]]
 
     group_task = publish_homework(client, teacher, cid, [ctx["judge"]],
                                   title="补弱组作业", target_scope="GROUP",
@@ -269,15 +233,29 @@ def test_targeted_publish_by_class_and_group(client, ctx):
     assert group_task not in [t["task_id"] for t in
                               client.get("/api/v1/study/home", headers=s1["headers"]).json()["data"]["tasks"]]
 
-    # 无效范围 / 空范围的额外错误处理
+    # 指定学生发布：仅名单内该学生收到
+    student_task = publish_homework(client, teacher, cid, [ctx["single"]],
+                                    title="指定学生作业", target_scope="STUDENTS",
+                                    target_ids=[s1["user_id"]])["data"]["task_id"]
+    home1 = client.get("/api/v1/study/home", headers=s1["headers"]).json()["data"]
+    assert student_task in [t["task_id"] for t in home1["tasks"]]
+    assert student_task not in [t["task_id"] for t in
+                                client.get("/api/v1/study/home", headers=s2["headers"]).json()["data"]["tasks"]]
+    report = client.get(f"/api/v1/study/courses/{cid}/tasks/{student_task}/report",
+                        headers=teacher["headers"]).json()["data"]
+    assert [s["user_id"] for s in report["students"]] == [s1["user_id"]]
+
+    # 教师无班级管理权限：按班级发布（CLASS）已不再支持；未知范围/不存在的分组同样拒绝
     assert publish_homework(client, teacher, cid, [ctx["single"]],
-                            target_scope="CLASS", target_ids=[99999])["code"] == 4001
+                            target_scope="CLASS", target_ids=[1])["code"] == 4001
+    assert publish_homework(client, teacher, cid, [ctx["single"]],
+                            target_scope="GROUP", target_ids=[99999])["code"] == 4001
     assert publish_homework(client, teacher, cid, [ctx["single"]],
                             target_scope="NOPE", target_ids=[1])["code"] == 4001
     # 学生列表显示发布范围
     tasks = db.study_tasks([cid], None, kinds=("HOMEWORK",))
-    t = next(x for x in tasks if x["task_id"] == class_task)
-    assert t["target_scope"] == "CLASS"
+    t = next(x for x in tasks if x["task_id"] == group_task)
+    assert t["target_scope"] == "GROUP"
 
 
 # ==================== 补交、特殊截止时间、请假 ====================
@@ -630,13 +608,13 @@ def test_attendance_and_interactions(client, ctx, auth_helpers):
 def test_permissions(client, ctx, auth_helpers):
     teacher, cid, s1 = ctx["teacher"], ctx["cid"], ctx["s1"]
     # 学生不能访问教师端管理接口（require_teacher 直接 403）
-    assert client.post(f"{BASE}/courses/{cid}/classes", headers=s1["headers"],
-                       json={"name": "越权班"}).status_code == 403
+    assert client.post(f"{BASE}/courses/{cid}/groups", headers=s1["headers"],
+                       json={"name": "越权组"}).status_code == 403
     assert client.get(f"{BASE}/terms", headers=s1["headers"]).status_code == 403
     # 其他教师不能管理该课程（服务层 4003）
     other_teacher = auth_helpers.make_user(role="teacher", invite="TESTTEACHERCODE1")
-    call(client, "POST", f"/courses/{cid}/classes", other_teacher, expected_code=4003,
-         json={"name": "别的班"})
+    call(client, "POST", f"/courses/{cid}/groups", other_teacher, expected_code=4003,
+         json={"name": "别的组"})
     call(client, "GET", f"/courses/{cid}/roster", other_teacher, expected_code=4003)
     call(client, "GET", f"/courses/{cid}/overview", other_teacher, expected_code=4003)
     # 非学生角色不能申请请假/参加考试

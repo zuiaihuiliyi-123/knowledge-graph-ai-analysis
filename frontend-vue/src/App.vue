@@ -266,7 +266,7 @@ import {
   HomeFilled, DataAnalysis, Reading, User, UserFilled, EditPen, Notebook, Compass, Fold, Expand, SwitchButton, Share,
   Lock, Folder, Monitor, Document, Star, Connection, ChatDotRound, ArrowDown,
   Menu, Close,
-  OfficeBuilding, Bell, Aim, School, Calendar,
+  OfficeBuilding, Bell, Aim, Calendar,
 } from '@element-plus/icons-vue'
 import { useMediaQuery } from './composables/useMediaQuery'
 import { useAppStore } from './stores/app'
@@ -370,7 +370,6 @@ const teacherMenu = [
   { path: '/course-center/teaching', title: '教学工作台', icon: HomeFilled },
   { path: '/messages', title: '消息中心', icon: Bell },
   { path: '/teacher/assignments', title: '作业管理', icon: Reading },
-  { path: '/teacher/academic', title: '教学管理', icon: School },
   { path: '/course-center', title: '课程中心', icon: Folder },
   { path: '/dashboard', title: '数据总览', icon: DataAnalysis },
   { path: '/teacher', title: '课程管理', icon: EditPen },
@@ -461,7 +460,6 @@ const breadcrumbs = computed(() => {
     '/messages': ['消息中心'],
     '/mastery': ['掌握度与路径'],
     '/teacher/assignments': ['作业管理'],
-    '/teacher/academic': ['教学管理'],
     '/course-center/teaching': ['教学工作台'],
     '/course-center/today': ['今日学习'],
     '/course-center/academic': ['考试与课堂'],
@@ -485,7 +483,7 @@ const breadcrumbs = computed(() => {
   return map[route.path] || []
 })
 function tabTitle(t) {
-  return { courses: '我的课程', documents: '课程文档', preview: '图谱管理', edit: '图谱管理', monitor: '教学监测', questions: '题库管理', grading: '主观题批改', members: '学生管理' }[t] || ''
+  return { courses: '我的课程', documents: '课程文档', academic: '教学管理', preview: '图谱管理', edit: '图谱管理', monitor: '教学监测', questions: '题库管理', grading: '主观题批改', members: '学生管理' }[t] || ''
 }
 function studentTabTitle(t) {
   return { overview: '学习总览', documents: '课程文档', browse: '图谱浏览', qa: '智能问答', favorites: '收藏夹', practice: '做题练习' }[t] || ''

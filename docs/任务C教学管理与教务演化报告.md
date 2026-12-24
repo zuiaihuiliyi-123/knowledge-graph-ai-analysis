@@ -3,6 +3,8 @@
 > 本轮演化把系统从「课程 + 成员 + 题库 + 课后练习」推进为覆盖高校日常教学全流程的学习管理平台。
 > 起点为 `c959f63`（完善高校教学工作台、作业管理与个性化学习），本轮完成后 Alembic 处于 `0007_academic`。
 > 功能与接口速查见 [docs/教学管理与教务业务.md](docs/教学管理与教务业务.md)；本文为独立文档，记录演化过程、设计取舍、验证结果与边界。
+>
+> **修订（v1.1）**：按产品调整，教师端不提供班级管理能力——`/api/v1/academic/classes*` 接口与教师端班级管理界面已移除，发布/考试范围仅保留 `ALL / GROUP / STUDENTS`；教学管理已并入「课程管理」（`/teacher?tab=academic&course_id=…`，课程卡片「进入课程」直接进入教学管理），仅针对单门课程的课程班（本课程名单与分组）运作；原「课程文档」上传与「上传文件资源」合并——统一在「教学管理 → 教学资源」上传课程文档（同时作为教学资源与图谱来源），旧 `tab=documents` 链接重定向到教学管理。`t_class` / `t_class_member` 表仅保留兼容旧库，不再有接口读写。下文涉及班级管理与分离上传的原始设计描述保留作演化记录，实际能力以本次修订为准。
 
 ## 1. 演化起点与缺口
 
@@ -29,9 +31,9 @@
 
 | 优先级 | 任务 | 演化后能力 | 落点 |
 |---|---|---|---|
-| P0 | 班级管理、分班及学生名单管理 | 课程下班级 CRUD；批量分班（一门课一人只属一个班，重复分配即移动）；名单按姓名/学号/用户名搜索、按班级/未分班筛选；分组管理（复用为发布对象） | `t_class` / `t_class_member` / `t_study_group` / `t_study_group_member` |
-| P0 | Excel 学生名单批量导入、导出 | 模板下载；按用户名/学号识别学生：已存在则复用账号，不存在则自动建号（随机初始密码仅返回一次、强制首次改密）；可带「班级」列自动建班分班；逐行回报跳过原因；导出 xlsx | `/roster/import`、`/roster/export`、`/roster/template` |
-| P0 | 作业按班级、学生分组发布 | 发布作业/考试时选择 `ALL / CLASS / GROUP / STUDENTS` 范围，发布时解析为名单冻结进 `t_task_student`；详情页/学生端沿用既有收交与作答体系 | `t_study_task.target_scope / target_ids` |
+| P0 | 学生名单管理与分组（仅本课程课程班） | 名单按姓名/学号/用户名搜索（只含本课程已通过学生）；学生分组管理（复用为发布对象）。v1.1 起教师无班级管理权限，班级 CRUD/分班已移除 | `t_study_group` / `t_study_group_member` |
+| P0 | Excel 学生名单批量导入、导出 | 模板下载；按用户名/学号识别学生：已存在则复用账号，不存在则自动建号（随机初始密码仅返回一次、强制首次改密）；逐行回报跳过原因；导出 xlsx（模板与导出均不含班级列） | `/roster/import`、`/roster/export`、`/roster/template` |
+| P0 | 作业按学生分组发布 | 发布作业/考试时选择 `ALL / GROUP / STUDENTS` 范围（v1.1 移除 `CLASS`），发布时解析为名单冻结进 `t_task_student`；详情页/学生端沿用既有收交与作答体系 | `t_study_task.target_scope / target_ids` |
 | P0 | 学期管理与课程归档 | 租户内学期 CRUD、设为当前学期；课程归属学期；课程归档后教师侧新增/修改类操作（发布、补交策略、特殊截止、章节、资源、签到、互动、班级/分组等）返回 4009（只读），仍可调整学期归属与取消归档 | `t_term`、`t_course.term_id / teaching_archived_at` |
 | P0 | 课程章节及教学进度管理 | 章节增删改、排序、计划完成日期、状态（未开始/进行中/已完成）、进度 0–100；完成自动记完成时间 | `t_chapter` |
 | P1 | 学生补交、请假及特殊截止时间设置 | 作业级补交策略（开关 + 最晚补交时间，缺省截止后 7 天）；学生级特殊截止时间优先于任务统一截止；学生提交请假、教师批准/拒绝，批准即写入该生特殊截止时间；补交记录标记 `late=1` | `t_task_leave`、`t_task_student.due_ts`、`t_study_task.allow_late / late_due_ts`、`t_study_task_answer.late` |
@@ -46,8 +48,8 @@
 
 ```
 学期：t_term
-班级：t_class、t_class_member
 分组：t_study_group、t_study_group_member
+（已废弃：t_class、t_class_member —— v1.1 起保留兼容表、无接口读写）
 章节：t_chapter
 资源：t_teaching_resource
 请假：t_task_leave
@@ -81,9 +83,9 @@
 
 **4.3 截止时间规则。** 有效截止 = 学生特殊截止（`t_task_student.due_ts`，若设置）> 任务统一截止；开启补交后，超过有效截止但未超 `late_due_ts`（缺省 = 有效截止 + 7 天）仍可提交并记 `late=1`；请假批准直接写回该生特殊截止时间，不改变其他学生。普通任务的提交校验从「SQL 固定比 `t.due_ts`」下移到 `add_answer_record` 内按上述规则判定，仍与原作答写入同事务，防重复提交的约束不变。
 
-**4.4 归档语义分开。** 平台治理的 `governance_status='archived'` 继续只服务管理员；教师级「学期归档」使用独立列 `teaching_archived_at`。归档后课程对教师侧新增/修改保持只读（发布作业/考试、补交策略、特殊截止、请假审批、章节、资源、班级/分组、签到、互动均被拦截），已有作业/考试的学生作答与历史数据访问保留；调整学期归属与取消归档仍可用。取消归档即恢复，不修改课程可见性（`status` / `is_public` / 治理状态不受影响）。
+**4.4 归档语义分开。** 平台治理的 `governance_status='archived'` 继续只服务管理员；教师级「学期归档」使用独立列 `teaching_archived_at`。归档后课程对教师侧新增/修改保持只读（发布作业/考试、补交策略、特殊截止、请假审批、章节、资源、分组、签到、互动均被拦截），已有作业/考试的学生作答与历史数据访问保留；调整学期归属与取消归档仍可用。取消归档即恢复，不修改课程可见性（`status` / `is_public` / 治理状态不受影响）。
 
-**4.5 权限与租户复用。** 教务接口不新增权限体系：管理类统一 `Permissions.require_course_manage`（创建者/协作教师），内容类统一 `require_course_content`（创建者/协作教师/已通过学生）；按 id 访问的班级、分组、章节、资源、请假、考试、签到、互动均先回查所属课程再判权限；学期按 `tenant_id` 隔离；归档拦截统一由 `academic_service._active()` 抛出 4009。
+**4.5 权限与租户复用。** 教务接口不新增权限体系：管理类统一 `Permissions.require_course_manage`（创建者/协作教师），内容类统一 `require_course_content`（创建者/协作教师/已通过学生）；按 id 访问的分组、章节、资源、请假、考试、签到、互动均先回查所属课程再判权限；学期按 `tenant_id` 隔离；归档拦截统一由 `academic_service._active()` 抛出 4009。
 
 **4.6 Excel 名单导入的安全取舍。** 识别顺序：用户名 → 学号（`t_user_profile.student_no`）；同名/同学号冲突、非学生账号、停用账号、用户名与学号不一致均跳过并回报行号与原因，不静默合并。新建学生账号使用随机初始密码（`secrets.token_urlsafe(6)`），仅在本次响应返回一次，置 `must_change_password=1`；口令哈希沿用现有 `hash_password`。导入成员来源记为 `join_source='import'`（枚举中已有）。所有行默认进入「已通过」名单，与教务导入语义一致。
 
@@ -93,18 +95,18 @@
 
 ## 5. 变化规模
 
-- 后端新增：`api/academic.py`（62 个路由，统一 `/api/v1/academic`）、`services/academic_service.py`、`services/exam_service.py`、`db/repositories/academic.py`、迁移 `0007_academic.py`、测试 `tests/test_academic.py`。
+- 后端新增：`api/academic.py`（56 个路由，统一 `/api/v1/academic`；v1.1 移除 6 个班级接口后）、`services/academic_service.py`、`services/exam_service.py`、`db/repositories/academic.py`、迁移 `0007_academic.py`、测试 `tests/test_academic.py`。
 - 后端修改：`study.py`（发布范围/补交/章节/归档拦截）、`practice.py`（截止与补交判定、考试尝试校验、`late` 标记）、`study.py` 仓储（`study_tasks` 新增 kind/范围/特殊截止字段与过滤）、`study_service.py`（有效截止、补交窗口、状态计算）、`coursework.py` / `teaching_service.py`（成绩册与工作台只统计 `HOMEWORK`）、`schema.py`、`migrations.py`、`database.py`、`main.py`、`requirements.txt`（`openpyxl==3.1.5`、`et-xmlfile==2.0.0`）、`migrate_sqlite_to_mysql.py`。
-- 前端新增：`views/AcademicView.vue`（教师端 7 个标签页：学期与归档 / 班级与名单 / 章节进度 / 作业与考试 / 组卷与题库导入 / 教学资源 / 课堂签到与互动）、`views/StudentAcademicView.vue`（学生端：我的考试（倒计时作答/交卷）、课堂签到与互动、作业请假）。
-- 前端修改：`App.vue`（教师「教学管理」、学生「考试与课堂」菜单与面包屑）、`router/index.js`（`/teacher/academic`、`/course-center/academic` 与角色守卫）、`api/index.js`（教务 API 封装）。
+- 前端新增：`views/AcademicView.vue`（嵌入课程管理的教学管理：7 个标签页：学期与归档 / 名单与分组 / 章节进度 / 作业与考试 / 组卷与题库导入 / 教学资源 / 课堂签到与互动）、`views/StudentAcademicView.vue`（学生端：我的考试（倒计时作答/交卷）、课堂签到与互动、作业请假）。
+- 前端修改：`App.vue`（移除独立「教学管理」菜单，学生「考试与课堂」保留）、`views/TeacherView.vue`（新增 `academic` 标签，接收 `course_id`，课程卡片与课程上下文栏提供「教学管理」跳转）/ `MyCourseGrid.vue` / `TeacherDocumentsTab.vue`、`router/index.js`（旧 `/teacher/academic` 重定向到 `/teacher?tab=academic`）、`api/index.js`（教务 API 封装）。
 - 文档：新增 [docs/教学管理与教务业务.md](docs/教学管理与教务业务.md)（表结构 / 接口 / 入口 / 测试）；本报告为仓库根目录下的独立演化报告，未纳入 `docs/` 文档索引。
 
 ## 6. 验证结果
 
 | 项目 | 结果 |
 |---|---|
-| 后端完整 pytest 套件 | **321 passed**（基线 307 + 新增 `test_academic.py` 14 个集成用例），零外部依赖、临时 SQLite |
-| 新增用例覆盖 | 学期 CRUD/课程归属/归档拦截与恢复；班级 CRUD/分班/名单筛选；分组；名单 Excel 导入（新建账号可登录、冲突跳过）与导出；章节进度/排序/非法值；按班级/分组发布与名单隔离；补交与特殊截止时间；请假申请/审批/拒绝/重申；在线考试全流程（开始、提交、重复提交拒绝、交卷、超时自动交卷、权限隔离）、批改后成绩实时更新；组卷配额/缺口/非法参数；题库 Excel 导入及去重/跳过；教学资源上传/下载/链接/越权；签到码/补签/结束；投票与简答互动；角色越权边界 |
+| 后端完整 pytest 套件 | **359 passed**（合并远程提交后含远程新增用例；其中本模块 `test_academic.py` 14 个集成用例），零外部依赖、临时 SQLite |
+| 新增用例覆盖 | 学期 CRUD/课程归属/归档拦截与恢复；名单与分组（班级接口已移除断言）；名单 Excel 导入（新建账号可登录、冲突跳过）与导出；章节进度/排序/非法值；按分组/指定学生发布与名单隔离、按班级发布被拒绝；补交与特殊截止时间；请假申请/审批/拒绝/重申；在线考试全流程（开始、提交、重复提交拒绝、交卷、超时自动交卷、权限隔离）、批改后成绩实时更新；组卷配额/缺口/非法参数；题库 Excel 导入及去重/跳过；教学资源上传/下载/链接/越权；签到码/补签/结束；投票与简答互动；角色越权边界 |
 | 真实数据迁移验证 | 复制本地 `app.db` 后执行 `init_tables()`：revision 为 `0007_academic`，新表与新列齐全，原 2 门课程保留 |
 | 静态检查 | 后端 `ruff check .` 通过；前端 `npm run lint` 0 error（3 条既有未使用变量警告，非本次文件） |
 | 前端构建 | `npm run build` 成功（含两个新页面 chunk；保留既有大分包体积提示） |
@@ -118,5 +120,5 @@
 4. **实时性**：课堂互动与签到无 WebSocket/轮询推送，结果需刷新查看；签到为 6 位数字码，无定位/二维码/防代签。
 5. **学期粒度**：学期为租户级共享，未做学年/学院层级与权限分级；课程只能归属一个学期；课程归档不等同于平台治理归档，不改变发现页/加课可见性。
 6. **资源与题库导入**：教学资源无版本、回收站与容量配额；题库导入仅支持 `.xlsx`（模板列固定），组卷结果为即时生成、不保存为可复用的试卷模板。
-7. **组织粒度**：一个学生在一门课内只能属于一个班级（分班即移动），暂不支持一人多班或跨课程行政班；未提供自动均衡分班算法（由教师勾选或名单导入的班级列完成）。
-8. **下一步建议**：① 将考试/作业事件接入消息中心与学期加权成绩册；② 新页面补齐 Playwright 端到端与真实 MySQL 联调；③ 按需增加签到二维码/防代签、互动实时推送；④ 试卷模板保存与复用；⑤ 行政班与课程班解耦。
+7. **组织粒度（v1.1）**：教师端不提供行政班级管理；教学管理只作用于单门课程的课程班（本课程已通过名单 + 课程内分组），不影响其他课程或行政班。若后续确需行政班级管理，应由教务管理员角色独立实现，不再下放给任课教师。
+8. **下一步建议**：① 将考试/作业事件接入消息中心与学期加权成绩册；② 新页面补齐 Playwright 端到端与真实 MySQL 联调；③ 按需增加签到二维码/防代签、互动实时推送；④ 试卷模板保存与复用；⑤ 教师在课程管理内直接完成教学管理与布置作业的路径已打通，可继续优化移动端体验。

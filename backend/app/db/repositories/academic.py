@@ -1,4 +1,4 @@
-"""教学管理与教务业务（成员 C）：学期 / 班级 / 分组 / 章节 / 资源 / 请假 / 考试 / 签到 / 互动。
+"""教学管理与教务业务（成员 C）：学期 / 名单与分组 / 章节 / 资源 / 请假 / 考试 / 签到 / 互动。
 
 只做数据访问，业务校验与权限判定在 services/academic_service.py。
 SQL 全部使用 `?` 占位符与 SQLite 方言，MySQL 后端由 dialect 层自动翻译。
@@ -85,78 +85,10 @@ class AcademicMixin:
             (_now() if archived else None, archived_by if archived else None, course_id),
         )
 
-    # ==================== 班级与名单 ====================
+    # ==================== 学生名单（仅限本课程课程班） ====================
 
-    def list_classes(self, course_id: int) -> list:
-        return self._query(
-            """SELECT c.*,
-                      (SELECT COUNT(*) FROM t_class_member m WHERE m.class_id = c.class_id) AS member_count
-               FROM t_class c WHERE c.course_id = ? ORDER BY c.class_id""",
-            (course_id,),
-        )
-
-    def get_class(self, class_id: int) -> dict:
-        return self._query_one("SELECT * FROM t_class WHERE class_id = ?", (class_id,))
-
-    def get_class_by_name(self, course_id: int, name: str) -> dict:
-        return self._query_one(
-            "SELECT * FROM t_class WHERE course_id = ? AND name = ?", (course_id, name))
-
-    def create_class(self, course_id: int, name: str, description: str = None) -> int:
-        now = _now()
-        return self._execute(
-            "INSERT INTO t_class (course_id, name, description, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (course_id, name, description, now, now),
-        )
-
-    def update_class(self, class_id: int, **fields) -> None:
-        cols = [k for k in ("name", "description") if k in fields]
-        if not cols:
-            return
-        sets = ", ".join(f"{c} = ?" for c in cols)
-        self._execute(
-            f"UPDATE t_class SET {sets}, updated_at = ? WHERE class_id = ?",
-            tuple(fields[c] for c in cols) + (_now(), class_id),
-        )
-
-    def delete_class(self, class_id: int) -> int:
-        with self._connect() as conn:
-            cur = conn.execute("DELETE FROM t_class WHERE class_id = ?", (class_id,))
-            conn.commit()
-            return cur.rowcount
-
-    def assign_class_members(self, class_id: int, course_id: int, user_ids: list) -> int:
-        """把学生调整到指定班级：同一课程内一人只保留一个班级（先清后插）。"""
-        now = _now()
-        count = 0
-        with self._connect() as conn:
-            for uid in user_ids:
-                conn.execute(
-                    """DELETE FROM t_class_member WHERE user_id = ? AND class_id IN
-                       (SELECT k.class_id FROM t_class k WHERE k.course_id = ?)""",
-                    (uid, course_id),
-                )
-                conn.execute(
-                    "INSERT OR IGNORE INTO t_class_member (class_id, user_id, added_at) VALUES (?, ?, ?)",
-                    (class_id, uid, now),
-                )
-                count += 1
-            conn.commit()
-        return count
-
-    def remove_class_member(self, class_id: int, user_id: int) -> int:
-        with self._connect() as conn:
-            cur = conn.execute(
-                "DELETE FROM t_class_member WHERE class_id = ? AND user_id = ?",
-                (class_id, user_id),
-            )
-            conn.commit()
-            return cur.rowcount
-
-    def list_roster(self, course_id: int, keyword: str = None, class_id=None,
-                    unassigned: bool = False) -> list:
-        """课程已通过审核的学生名单（附学号、班级）。"""
+    def list_roster(self, course_id: int, keyword: str = None) -> list:
+        """本课程已通过审核的学生名单（附学号、邮箱）。"""
         where = ["m.course_id = ?", "m.status = 'approved'",
                  "u.role = 'student'", "u.is_active = 1"]
         params = [course_id]
@@ -165,25 +97,14 @@ class AcademicMixin:
             where.append("(u.username LIKE ? OR COALESCE(p.real_name, u.display_name, '') LIKE ? "
                          "OR COALESCE(p.student_no, '') LIKE ?)")
             params.extend([like, like, like])
-        if unassigned:
-            where.append("cl.class_id IS NULL")
-        elif class_id is not None:
-            where.append("cl.class_id = ?")
-            params.append(class_id)
         return self._query(
             f"""
             SELECT m.user_id, u.username,
                    COALESCE(p.real_name, u.display_name, u.username) AS display_name,
-                   p.student_no, u.email,
-                   cl.class_id, cl.name AS class_name
+                   p.student_no, u.email
             FROM t_course_member m
             JOIN t_user u ON u.user_id = m.user_id
             LEFT JOIN t_user_profile p ON p.user_id = m.user_id
-            LEFT JOIN t_class cl ON cl.class_id = (
-                SELECT cm.class_id FROM t_class_member cm
-                JOIN t_class k ON k.class_id = cm.class_id
-                WHERE cm.user_id = m.user_id AND k.course_id = m.course_id
-                ORDER BY cm.class_id LIMIT 1)
             WHERE {' AND '.join(where)}
             ORDER BY COALESCE(p.student_no, u.username)
             """,

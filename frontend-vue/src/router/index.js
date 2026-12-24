@@ -93,11 +93,15 @@ const router = createRouter({
       meta: { title: '作业详情', teaching: true },
     },
     {
-      // 教学管理与教务业务（成员 C）：学期归档 / 班级名单 / 章节进度 / 作业考试 / 组卷 / 资源 / 签到互动
+      // 教学管理已并入课程管理（/teacher?tab=academic&course_id=…），保留旧链接重定向
       path: '/teacher/academic',
-      name: 'academic',
-      component: () => import('../views/AcademicView.vue'),
-      meta: { title: '教学管理', teaching: true },
+      redirect: (to) => ({
+        path: '/teacher',
+        query: {
+          tab: 'academic',
+          course_id: to.query.course_id || to.query.course || undefined,
+        },
+      }),
     },
     {
       path: '/course-center/today',

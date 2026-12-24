@@ -6,7 +6,7 @@
         <h1>教学管理</h1>
       </div>
       <div class="ac-head-right">
-        <el-select v-model="courseId" placeholder="选择课程" filterable style="width: 240px" @change="onCourseChange">
+        <el-select v-model="courseId" placeholder="选择课程" filterable style="width: 240px">
           <el-option v-for="c in courses" :key="c.course_id" :label="c.course_name" :value="c.course_id" />
         </el-select>
         <el-button :icon="Refresh" :loading="loading" @click="refreshAll">刷新</el-button>
@@ -27,7 +27,6 @@
       <div v-if="overview" class="ac-summary">
         <div class="sum-item"><span>当前学期</span><b>{{ overview.term?.name || '未设置' }}</b></div>
         <div class="sum-item"><span>名单学生</span><b>{{ overview.counts.students }}</b></div>
-        <div class="sum-item"><span>班级</span><b>{{ overview.counts.classes }}</b></div>
         <div class="sum-item"><span>分组</span><b>{{ overview.counts.groups }}</b></div>
         <div class="sum-item"><span>章节</span><b>{{ overview.counts.chapters }}</b></div>
         <div class="sum-item"><span>教学资源</span><b>{{ overview.counts.resources }}</b></div>
@@ -89,68 +88,28 @@
           </div>
         </el-tab-pane>
 
-        <!-- ==================== 班级与名单 ==================== -->
-        <el-tab-pane label="班级与名单" name="classes">
+        <!-- ==================== 名单与分组（仅限本课程的课程班） ==================== -->
+        <el-tab-pane label="名单与分组" name="roster">
           <section class="card">
             <div class="card-head">
-              <h2>班级管理</h2>
-              <el-button type="primary" size="small" :icon="Plus" :disabled="!!overview?.archived" @click="openClassDialog()">新建班级</el-button>
-            </div>
-            <div class="class-tags">
-              <div v-for="c in classes" :key="c.class_id" class="class-tag">
-                <b>{{ c.name }}</b>
-                <span class="muted">{{ c.member_count }} 人</span>
-                <el-button link size="small" @click="openClassDialog(c)">编辑</el-button>
-                <el-button link size="small" type="danger" @click="removeClass(c)">删除</el-button>
-              </div>
-              <span v-if="!classes.length" class="muted">暂无班级，可新建班级后把学生分班</span>
-            </div>
-          </section>
-
-          <section class="card">
-            <div class="card-head">
-              <h2>学生名单</h2>
+              <h2>学生名单（仅本课程班）</h2>
               <div class="tools">
                 <el-input v-model="rosterKeyword" size="small" clearable placeholder="搜索姓名/学号/用户名" style="width: 180px" :prefix-icon="Search" />
-                <el-select v-model="rosterClassFilter" size="small" style="width: 140px">
-                  <el-option label="全部班级" value="all" />
-                  <el-option label="未分班" value="none" />
-                  <el-option v-for="c in classes" :key="c.class_id" :label="c.name" :value="c.class_id" />
-                </el-select>
                 <el-button size="small" :icon="Download" @click="downloadTemplate">下载模板</el-button>
                 <el-button size="small" :icon="Upload" :disabled="!!overview?.archived" @click="rosterInput?.click()">导入名单</el-button>
                 <el-button size="small" type="primary" :icon="Download" @click="exportRoster">导出名单</el-button>
                 <input ref="rosterInput" type="file" accept=".xlsx,.xlsm" hidden @change="onRosterFile" />
               </div>
             </div>
-            <div class="bulk-bar">
-              <span class="muted">已选 {{ rosterSelected.length }} 人</span>
-              <el-select v-model="assignClassId" size="small" placeholder="选择目标班级" style="width: 160px" :disabled="!!overview?.archived">
-                <el-option v-for="c in classes" :key="c.class_id" :label="c.name" :value="c.class_id" />
-              </el-select>
-              <el-button size="small" type="primary" :disabled="!rosterSelected.length || !assignClassId || !!overview?.archived" @click="assignSelectedToClass">
-                分配到班级
-              </el-button>
-              <span class="muted">（一名学生在一门课内只属于一个班级，重复分配会移动）</span>
-            </div>
-            <el-table :data="filteredRoster" size="small" max-height="420" row-key="user_id"
-                      @selection-change="rows => (rosterSelected = rows)">
-              <el-table-column type="selection" width="42" />
+            <p class="muted">名单只对当前这一门课程班生效；教师无班级管理权限，不再提供行政班级的创建与分班。</p>
+            <el-table :data="filteredRoster" size="small" max-height="420" row-key="user_id" class="mt">
               <el-table-column label="学号" min-width="110">
                 <template #default="{ row }">{{ row.student_no || '—' }}</template>
               </el-table-column>
               <el-table-column prop="display_name" label="姓名" min-width="110" />
               <el-table-column prop="username" label="用户名" min-width="120" />
-              <el-table-column label="班级" min-width="110">
-                <template #default="{ row }">
-                  <el-tag v-if="row.class_name" size="small">{{ row.class_name }}</el-tag>
-                  <span v-else class="muted">未分班</span>
-                </template>
-              </el-table-column>
-              <el-table-column label="操作" width="100">
-                <template #default="{ row }">
-                  <el-button v-if="row.class_id" link type="danger" :disabled="!!overview?.archived" @click="removeFromClass(row)">移出班级</el-button>
-                </template>
+              <el-table-column label="邮箱" min-width="180">
+                <template #default="{ row }">{{ row.email || '—' }}</template>
               </el-table-column>
             </el-table>
           </section>
@@ -388,54 +347,51 @@
           </section>
         </el-tab-pane>
 
-        <!-- ==================== 教学资源 ==================== -->
+        <!-- ==================== 教学资源（上传课程文档与上传文件资源已合并） ==================== -->
         <el-tab-pane label="教学资源" name="resources">
-          <div class="cols">
-            <section class="card">
-              <div class="card-head"><h2>上传文件资源</h2></div>
-              <el-form label-width="76px" size="small">
-                <el-form-item label="所属章节">
-                  <el-select v-model="resourceUpload.chapter_id" clearable placeholder="不关联章节" style="width: 100%">
-                    <el-option v-for="c in chapters" :key="c.chapter_id" :label="c.title" :value="c.chapter_id" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="分类">
-                  <el-select v-model="resourceUpload.category" style="width: 100%">
-                    <el-option v-for="c in resourceCategories" :key="c" :label="c" :value="c" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="标题">
-                  <el-input v-model="resourceUpload.title" placeholder="留空则使用文件名" />
-                </el-form-item>
-                <el-form-item label="文件">
-                  <input ref="resourceInput" type="file" @change="onResourceFile" />
-                </el-form-item>
-                <el-form-item>
-                  <el-button type="primary" :disabled="!resourceUpload.file || !!overview?.archived" :loading="resourceUploading"
-                             @click="submitResourceUpload">上传资源</el-button>
-                </el-form-item>
-              </el-form>
-            </section>
-            <section class="card">
-              <div class="card-head"><h2>添加外部链接</h2></div>
-              <el-form label-width="76px" size="small">
-                <el-form-item label="所属章节">
-                  <el-select v-model="resourceLink.chapter_id" clearable placeholder="不关联章节" style="width: 100%">
-                    <el-option v-for="c in chapters" :key="c.chapter_id" :label="c.title" :value="c.chapter_id" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="标题"><el-input v-model="resourceLink.title" /></el-form-item>
-                <el-form-item label="链接"><el-input v-model="resourceLink.url" placeholder="https://..." /></el-form-item>
-                <el-form-item label="说明"><el-input v-model="resourceLink.description" /></el-form-item>
-                <el-form-item>
-                  <el-button type="primary" :disabled="!!overview?.archived" @click="submitResourceLink">添加链接</el-button>
-                </el-form-item>
-              </el-form>
-            </section>
-          </div>
           <section class="card">
-            <div class="card-head"><h2>教学资源列表</h2><span class="muted">共 {{ resources.length }} 项</span></div>
-            <el-table :data="resources" size="small" empty-text="还没有教学资源">
+            <div class="card-head">
+              <h2>上传课程文档（同时作为教学资源）</h2>
+              <span class="muted">支持 PDF / DOCX / TXT / MD，单文件不超过 50 MB</span>
+            </div>
+            <p class="muted">上传后自动解析 → 抽取 → 构建知识图谱，同时也作为本课程的教学资源；原「上传文件资源」已合并至此，无需重复上传。</p>
+            <TeacherDocumentsTab
+              embedded
+              :active="activeTab === 'resources'"
+              :courses="courses"
+              :course-id="courseId || ''"
+              :course-name="currentCourseName"
+              :course-code="currentCourseCode"
+              :documents="documents"
+              :documents-loading="documentsLoading"
+              :reload-documents="loadDocuments"
+              :refresh-documents="refreshDocuments"
+              @update:course-id="onDocCourseChange"
+              @read="readDocument"
+              @monitor="monitorDocument"
+              @create-course="$router.push('/teacher')"
+              @go-courses="$router.push('/teacher')"
+            />
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>添加外部链接</h2></div>
+            <el-form label-width="76px" size="small" style="max-width: 560px">
+              <el-form-item label="所属章节">
+                <el-select v-model="resourceLink.chapter_id" clearable placeholder="不关联章节" style="width: 100%">
+                  <el-option v-for="c in chapters" :key="c.chapter_id" :label="c.title" :value="c.chapter_id" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="标题"><el-input v-model="resourceLink.title" /></el-form-item>
+              <el-form-item label="链接"><el-input v-model="resourceLink.url" placeholder="https://..." /></el-form-item>
+              <el-form-item label="说明"><el-input v-model="resourceLink.description" /></el-form-item>
+              <el-form-item>
+                <el-button type="primary" :disabled="!!overview?.archived" @click="submitResourceLink">添加链接</el-button>
+              </el-form-item>
+            </el-form>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>外部链接与其他资源</h2><span class="muted">共 {{ resources.length }} 项（课程文档见上方列表）</span></div>
+            <el-table :data="resources" size="small" empty-text="还没有外部链接资源">
               <el-table-column prop="title" label="标题" min-width="160" />
               <el-table-column label="类型" width="80">
                 <template #default="{ row }"><el-tag size="small" :type="row.kind === 'LINK' ? 'success' : ''">{{ row.kind === 'LINK' ? '链接' : '文件' }}</el-tag></template>
@@ -543,18 +499,6 @@
       </template>
     </el-dialog>
 
-    <!-- ============ 对话框：班级 ============ -->
-    <el-dialog v-model="classDialog.visible" :title="classDialog.editing ? '编辑班级' : '新建班级'" width="420px">
-      <el-form label-width="70px">
-        <el-form-item label="班级名称"><el-input v-model="classDialog.form.name" placeholder="如：计科 2026-1 班" /></el-form-item>
-        <el-form-item label="说明"><el-input v-model="classDialog.form.description" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="classDialog.visible = false">取消</el-button>
-        <el-button type="primary" @click="saveClass">保存</el-button>
-      </template>
-    </el-dialog>
-
     <!-- ============ 对话框：分组 ============ -->
     <el-dialog v-model="groupDialog.visible" :title="groupDialog.editing ? '编辑分组' : '新建分组'" width="520px">
       <el-form label-width="70px">
@@ -629,7 +573,6 @@
         <el-form-item label="发布范围">
           <el-select v-model="publishDialog.form.target_scope" style="width: 130px">
             <el-option label="全体学生" value="ALL" />
-            <el-option label="按班级" value="CLASS" />
             <el-option label="按分组" value="GROUP" />
             <el-option label="指定学生" value="STUDENTS" />
           </el-select>
@@ -807,9 +750,18 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Lock, Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { api } from '../api'
+import TeacherDocumentsTab from '../components/teacher/TeacherDocumentsTab.vue'
+import { useDocumentList } from '../composables/teacher/useDocumentList'
+
+const router = useRouter()
+
+// 嵌入课程管理（TeacherView 的「教学管理」Tab）时由外部路由提供/同步当前课程
+const props = defineProps({ modelValue: { type: [String, Number], default: '' } })
+const emit = defineEmits(['update:modelValue'])
 
 const loading = ref(false)
 const courses = ref([])
@@ -819,12 +771,8 @@ const overview = ref(null)
 
 const terms = ref([])
 const courseTermId = ref(null)
-const classes = ref([])
 const rosterAll = ref([])
 const rosterKeyword = ref('')
-const rosterClassFilter = ref('all')
-const rosterSelected = ref([])
-const assignClassId = ref(null)
 const rosterInput = ref(null)
 const groups = ref([])
 const chapters = ref([])
@@ -839,18 +787,46 @@ const activeAttendance = ref(null)
 const questionInput = ref(null)
 const questionImportActivate = ref(true)
 const questionImportResult = ref(null)
-const resourceInput = ref(null)
-const resourceUploading = ref(false)
+
+// 课程文档列表（「教学资源」页内嵌的 TeacherDocumentsTab 共用）：文档上传同时作为教学资源
+const { documents, documentsLoading, loadDocuments, refreshDocuments } = useDocumentList(courseId)
+const currentCourse = computed(() => courses.value.find(c => String(c.course_id) === String(courseId.value)) || null)
+const currentCourseName = computed(() => currentCourse.value?.course_name || '')
+const currentCourseCode = computed(() => currentCourse.value?.course_code || '')
+
+function onDocCourseChange(id) {
+  const next = id === '' || id === null || id === undefined
+    ? null
+    : (Number.isNaN(Number(id)) ? id : Number(id))
+  if (next !== courseId.value) courseId.value = next
+}
+
+function readDocument(doc) {
+  router.push({
+    name: 'reader',
+    params: { docId: String(doc.doc_id) },
+    query: { course_id: String(doc.course_id ?? courseId.value), from: 'teacher' },
+  })
+}
+
+function monitorDocument(doc) {
+  router.push({
+    path: '/teacher',
+    query: {
+      tab: 'monitor',
+      course_id: String(doc.course_id ?? courseId.value),
+      document_id: String(doc.doc_id),
+    },
+  })
+}
 
 const homeworkTasks = computed(() => tasks.value.filter(t => (t.kind || 'HOMEWORK') === 'HOMEWORK'))
 const pendingLeaves = computed(() => leaves.value.filter(l => l.status === 'PENDING'))
 const filteredRoster = computed(() => {
   const kw = rosterKeyword.value.trim().toLowerCase()
   return rosterAll.value.filter(s => {
-    if (rosterClassFilter.value === 'none' && s.class_id) return false
-    if (rosterClassFilter.value !== 'all' && rosterClassFilter.value !== 'none' && s.class_id !== rosterClassFilter.value) return false
     if (!kw) return true
-    return [s.display_name, s.username, s.student_no].some(v => (v || '').toLowerCase().includes(kw))
+    return [s.display_name, s.username, s.student_no, s.email].some(v => (v || '').toLowerCase().includes(kw))
   })
 })
 
@@ -869,7 +845,7 @@ const fmtSize = (n) => {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 const studentLabel = (s) => `${s.display_name || s.username}${s.student_no ? ' · ' + s.student_no : ''}`
-const scopeLabel = (scope) => ({ ALL: '全体学生', CLASS: '按班级', GROUP: '按分组', STUDENTS: '指定学生' }[scope] || '全体学生')
+const scopeLabel = (scope) => ({ ALL: '全体学生', GROUP: '按分组', STUDENTS: '指定学生' }[scope] || '全体学生')
 const examStateLabel = (s) => ({ upcoming: '未开始', ongoing: '进行中', ended: '已结束' }[s] || s)
 const examStateType = (s) => ({ upcoming: 'info', ongoing: 'success', ended: 'info' }[s] || 'info')
 const leaveLabel = (s) => ({ PENDING: '待审批', APPROVED: '已批准', REJECTED: '已拒绝' }[s] || s)
@@ -923,10 +899,9 @@ async function refreshAll() {
   loading.value = true
   try {
     const cid = courseId.value
-    const [ov, tm, cl, gr, rl, ch, tk, lv, ex, rs, at, it] = await Promise.all([
+    const [ov, tm, gr, rl, ch, tk, lv, ex, rs, at, it] = await Promise.all([
       api.academicOverview(cid),
       api.listTerms(),
-      api.listClasses(cid),
       api.listGroups(cid),
       api.getRoster(cid),
       api.listChapters(cid),
@@ -940,7 +915,6 @@ async function refreshAll() {
     overview.value = ov
     terms.value = tm.terms || []
     courseTermId.value = ov.course?.term_id || null
-    classes.value = cl.classes || []
     groups.value = gr.groups || []
     rosterAll.value = rl.students || []
     chapters.value = (ch.chapters || []).map(c => ({ ...c }))
@@ -957,7 +931,16 @@ async function refreshAll() {
   }
 }
 
+// 与外部（课程管理的课程上下文 / 路由）双向同步当前课程
+watch(() => props.modelValue, (val) => {
+  const next = val === '' || val === null || val === undefined
+    ? null
+    : (Number.isNaN(Number(val)) ? val : Number(val))
+  if (next !== courseId.value) courseId.value = next
+}, { immediate: true })
+
 watch(courseId, (val) => {
+  if (String(val ?? '') !== String(props.modelValue ?? '')) emit('update:modelValue', val ?? '')
   if (val) {
     activeAttendance.value = null
     questionImportResult.value = null
@@ -1014,45 +997,7 @@ async function doArchive(archive) {
   } catch (e) { if (e !== 'cancel') ElMessage.error(e?.message || '操作失败') }
 }
 
-/* ---------- 班级 / 名单 / 分组 ---------- */
-const classDialog = reactive({ visible: false, editing: null, form: { name: '', description: '' } })
-function openClassDialog(item) {
-  classDialog.editing = item || null
-  classDialog.form = item ? { name: item.name, description: item.description || '' } : { name: '', description: '' }
-  classDialog.visible = true
-}
-async function saveClass() {
-  try {
-    if (classDialog.editing) await api.updateClass(classDialog.editing.class_id, classDialog.form)
-    else await api.createClass(courseId.value, classDialog.form)
-    classDialog.visible = false
-    ElMessage.success('班级已保存')
-    await refreshAll()
-  } catch (e) { ElMessage.error(e?.message || '保存失败') }
-}
-async function removeClass(item) {
-  try {
-    await ElMessageBox.confirm(`删除班级「${item.name}」后，班内学生将变为未分班，确定吗？`, '删除班级', { type: 'warning' })
-    await api.deleteClass(item.class_id)
-    ElMessage.success('已删除')
-    await refreshAll()
-  } catch (e) { if (e !== 'cancel') ElMessage.error(e?.message || '删除失败') }
-}
-async function assignSelectedToClass() {
-  try {
-    const res = await api.assignClassMembers(assignClassId.value, rosterSelected.value.map(s => s.user_id))
-    ElMessage.success(`已分配 ${res.assigned} 名学生`)
-    rosterSelected.value = []
-    await refreshAll()
-  } catch (e) { ElMessage.error(e?.message || '分配失败') }
-}
-async function removeFromClass(row) {
-  try {
-    await api.removeClassMember(row.class_id, row.user_id)
-    ElMessage.success('已移出班级')
-    await refreshAll()
-  } catch (e) { ElMessage.error(e?.message || '操作失败') }
-}
+/* ---------- 名单与分组（仅本课程班） ---------- */
 const importDialog = reactive({ visible: false, result: null })
 function downloadTemplate() {
   blobToDownload(api.rosterTemplate(courseId.value), '学生名单导入模板.xlsx')
@@ -1155,7 +1100,6 @@ const publishDialog = reactive({
 })
 const publishTargetOptions = computed(() => {
   const scope = publishDialog.form.target_scope
-  if (scope === 'CLASS') return classes.value.map(c => ({ value: c.class_id, label: `${c.name}（${c.member_count} 人）` }))
   if (scope === 'GROUP') return groups.value.map(g => ({ value: g.group_id, label: `${g.name}（${g.member_count} 人）` }))
   if (scope === 'STUDENTS') return rosterAll.value.map(s => ({ value: s.user_id, label: studentLabel(s) }))
   return []
@@ -1329,31 +1273,8 @@ async function onQuestionFile(event) {
   } catch (e) { ElMessage.error(e?.message || '导入失败') }
 }
 
-/* ---------- 教学资源 ---------- */
-const resourceCategories = ['课件', '教案', '视频', '习题', '参考资料', '其他']
-const resourceUpload = reactive({ chapter_id: null, category: '课件', title: '', file: null })
+/* ---------- 教学资源（文件统一走上方「课程文档」上传；这里只管理外部链接） ---------- */
 const resourceLink = reactive({ chapter_id: null, title: '', url: '', description: '' })
-function onResourceFile(event) {
-  resourceUpload.file = event.target.files?.[0] || null
-}
-async function submitResourceUpload() {
-  if (!resourceUpload.file) { ElMessage.warning('请选择文件'); return }
-  try {
-    resourceUploading.value = true
-    const fd = new FormData()
-    fd.append('file', resourceUpload.file)
-    if (resourceUpload.chapter_id) fd.append('chapter_id', resourceUpload.chapter_id)
-    fd.append('category', resourceUpload.category)
-    if (resourceUpload.title.trim()) fd.append('title', resourceUpload.title.trim())
-    await api.uploadResource(courseId.value, fd)
-    ElMessage.success('资源已上传')
-    resourceUpload.file = null
-    resourceUpload.title = ''
-    if (resourceInput.value) resourceInput.value.value = ''
-    await refreshAll()
-  } catch (e) { ElMessage.error(e?.message || '上传失败') }
-  finally { resourceUploading.value = false }
-}
 async function submitResourceLink() {
   try {
     if (!resourceLink.title.trim() || !resourceLink.url.trim()) { ElMessage.warning('请填写标题和链接'); return }
