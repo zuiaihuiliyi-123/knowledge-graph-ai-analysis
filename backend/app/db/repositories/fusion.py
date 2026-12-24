@@ -178,11 +178,39 @@ class FusionMixin:
             return n
 
 
-    # 知识融合的 5 张表。文档级 / 课程级删除路径与计数共用同一份清单——
-    # 历史上就是因为课程级删除各写各的，漏掉了这 5 张表（详见 delete_fusion_by_course）。
+    def cross_reviews(self, cid, left, right):
+        return self._query(
+            "SELECT * FROM t_cross_fusion WHERE course_id=? AND document_id=? AND other_id=? ORDER BY revision",
+            (cid, min(left, right), max(left, right)),
+        )
+
+    def append_cross_review(self, cid, body, uid):
+        from .. import dialect
+        a, b = sorted((body.document_id, body.other_id))
+        x, y = (body.left_id, body.right_id) if a == body.document_id else (body.right_id, body.left_id)
+        with self._connect() as conn:
+            if not dialect.is_mysql():
+                conn.execute("BEGIN IMMEDIATE")
+            lock = " FOR UPDATE" if dialect.is_mysql() else ""
+            docs = conn.execute(
+                "SELECT doc_id FROM t_document WHERE course_id=? AND doc_id IN (?,?) ORDER BY doc_id" + lock,
+                (cid, a, b)).fetchall()
+            latest = conn.execute(
+                "SELECT MAX(revision) AS rev FROM t_cross_fusion WHERE course_id=? AND document_id=? AND other_id=?",
+                (cid, a, b)).fetchone()
+            if len(docs) != 2 or (latest["rev"] or 0) != body.revision:
+                return False
+            conn.execute(
+                "INSERT INTO t_cross_fusion (course_id,document_id,other_id,revision,first_kp,second_kp,"
+                "decision,actor_id,reviewed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (cid, a, b, body.revision + 1, x, y, body.decision, uid, _now()))
+            conn.commit()
+            return True
+
+    # 文档级、课程级删除路径与计数共用同一份清单。
     _FUSION_TABLES = (
         "t_kp_fusion_run", "t_kp_fusion_candidate", "t_kp_fusion_map",
-        "t_kp_fusion_conflict", "t_kp_fusion_scope",
+        "t_kp_fusion_conflict", "t_kp_fusion_scope", "t_cross_fusion",
     )
 
 
@@ -197,6 +225,11 @@ class FusionMixin:
 
         def _run(c):
             for t in tables:
+                if t == "t_cross_fusion":
+                    counts[t] = c.execute(
+                        "DELETE FROM t_cross_fusion WHERE course_id=? AND (document_id=? OR other_id=?)",
+                        (course_id, document_id, document_id)).rowcount
+                    continue
                 counts[t] = c.execute(
                     f"DELETE FROM {t} WHERE course_id = ? AND document_id = ?",
                     (course_id, document_id),
@@ -217,7 +250,7 @@ class FusionMixin:
         与 delete_fusion_by_document 同一先例，区别只在不带 document_id 条件——
         删课程会带走它名下的所有文档，文档级清理点在此不适用，必须另走这条路。
 
-        为什么必须清：这 5 张表**都没设物理外键**（与 t_kp_embedding / t_kp_text 同一
+        为什么必须清：这些表**都没设物理外键**（与 t_kp_embedding / t_kp_text 同一
         先例，设了 FK 会让删文档的手工级联直接报错），所以漏清**不会报错**，只会静默
         堆积指向已删课程的孤儿行。文档级路径早已接上，课程级路径曾长期缺失。
 

@@ -26,7 +26,7 @@ from ..core.config import settings
 from ..core.ai_gateway import AIRequestError
 from ..core.usage import UsageLimitExceeded
 from ..services import question_draft
-from ..services.question_service import QuestionService, _course_for_teacher
+from ..services.question_service import QuestionService, _course_for_teacher, _check_document
 from ..schemas.questions import (
     QuestionDraft,
     QuestionCreate,
@@ -59,14 +59,18 @@ def draft_question(body: QuestionDraft, current_user: dict = Depends(require_tea
     _, denied = _course_for_teacher(body.course_id, current_user["user_id"])
     if denied:
         return _wrap(denied)
+    if body.document_id:
+        _, denied = _check_document(body.course_id, body.document_id)
+        if denied:
+            return _wrap(denied)
     if not settings.LLM_API_KEY:
         return error(5001, "尚未配置出题模型")
     try:
         return success(question_draft.generate(body, current_user))
     except (AIRequestError, UsageLimitExceeded):
         raise
-    except (ValueError, TypeError, KeyError, IndexError):
-        return error(4009, "知识点资料不足或草稿未通过校验，请检查描述或重新生成")
+    except question_draft.DraftError as exc:
+        return error(4009, str(exc))
     except Exception:
         return error(5001, "图谱或出题服务暂不可用，请稍后重试")
 
@@ -175,7 +179,7 @@ def import_commit(body: ImportCommitRequest,
     if cid is None:
         return error(4001, "参数错误：course_id 必须为整数")
     return _wrap(QuestionService.import_commit(
-        current_user["user_id"], cid, body.document_id, body.items, activate=body.activate,
+        current_user["user_id"], cid, body.document_id, body.items, activate=body.activate, source=body.source,
     ))
 
 

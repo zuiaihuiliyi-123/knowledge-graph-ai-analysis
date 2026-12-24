@@ -37,7 +37,7 @@ def _cleanup_stale_test_dirs():
 # DB_BACKEND=mysql，会被 config.load_dotenv 继承，导致单测连真实 MySQL、
 # 集成测试往线上库写数据。这里必须在任何 app.* 导入之前钉死。
 os.environ["DB_BACKEND"] = "sqlite"
-os.environ.setdefault("SQLITE_DB_PATH", str(_TEST_ROOT / "app.db"))
+os.environ["SQLITE_DB_PATH"] = str(_TEST_ROOT / "app.db")
 os.environ.setdefault("BACKUP_DIR", str(_TEST_ROOT / "backup"))
 os.environ.setdefault("EXTRACT_CACHE_DIR", str(_TEST_ROOT / "extract_cache"))
 os.environ.setdefault("TASK_STATE_DIR", str(_TEST_ROOT / "task_state"))
@@ -48,7 +48,7 @@ os.environ.setdefault("RECONCILE_ON_STARTUP", "0")
 os.environ.setdefault("RESUME_ON_STARTUP", "0")
 os.environ.setdefault("SECRET_KEY", "pytest-fixed-secret-key-0123456789abcdef-32b")
 os.environ.setdefault("TEACHER_INVITE_CODE", "TESTTEACHERCODE1")
-os.environ.setdefault("NEO4J_URI", "bolt://127.0.0.1:7687")
+os.environ["NEO4J_URI"] = "bolt://127.0.0.1:1"
 os.environ.setdefault("NEO4J_PASSWORD", "unused-for-tests")
 # 定时备份调度与日志文件：测试不启动后台任务、不往仓库目录写日志
 os.environ.setdefault("BACKUP_SCHEDULE_ENABLED", "0")

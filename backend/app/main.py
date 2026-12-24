@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .core.ai_gateway import AIRequestError
 from .core.config import settings
+from .db import dialect
 from .core.usage import UsageLimitExceeded
 from .core import backup, metrics, observability
 from .core.database import db
@@ -340,6 +341,8 @@ async def health_check():
     单次请求会到 4 秒；前端健康检查只等 3 秒，会被误判为「服务不可用」。
     依赖状态请访问 /health/deps（readiness，允许慢）。
     """
+    if getattr(app.state, "learning_demo", False):
+        return {"status": "ok", "mode": "learning_demo"}
     return {"status": "ok"}
 
 
@@ -348,18 +351,19 @@ async def health_dependencies():
     """依赖检查（readiness）：关系库与 Neo4j 的真实连通状态、耗时与运维信息。
 
     运维/管理端使用；前端登录页不使用该接口，避免 Neo4j 故障拖慢登录页。
-    `dependencies` 保持原有 `{"sqlite": "ok|error", "neo4j": "ok|error"}` 形状；
+    `dependencies` 的关系库键随后端变化（`sqlite` / `mysql`），Neo4j 固定 `neo4j`；
     额外给出每项耗时、数据库后端与 schema 版本、上传/备份目录剩余空间，便于定位问题。
     """
-    deps = {"sqlite": "ok", "neo4j": "ok"}
+    backend = "mysql" if dialect.is_mysql() else "sqlite"
+    deps = {backend: "ok", "neo4j": "ok"}
     latency = {}
     started = time.perf_counter()
     try:
         await asyncio.to_thread(sql_db.ping)
     except Exception as exc:  # noqa: BLE001
-        _logger.warning("健康检查：关系库不可用：%s", exc)
-        deps["sqlite"] = "error"
-    latency["sqlite_ms"] = round((time.perf_counter() - started) * 1000, 1)
+        _logger.warning("健康检查：%s 不可用：%s", backend, exc)
+        deps[backend] = "error"
+    latency[f"{backend}_ms"] = round((time.perf_counter() - started) * 1000, 1)
 
     started = time.perf_counter()
     try:
@@ -369,12 +373,10 @@ async def health_dependencies():
         deps["neo4j"] = "error"
     latency["neo4j_ms"] = round((time.perf_counter() - started) * 1000, 1)
 
-    database = {"backend": "sqlite", "schema_revision": None}
+    database = {"backend": backend, "schema_revision": None}
     try:
-        from .db import dialect as _dialect
         from .db import migrate as _migrate
-        database["backend"] = "mysql" if _dialect.is_mysql() else "sqlite"
-        if deps["sqlite"] == "ok":
+        if deps[backend] == "ok":
             database["schema_revision"] = _migrate.current_revision(sql_db)
     except Exception as exc:  # noqa: BLE001 - 诊断信息取不到不影响整体健康判定
         _logger.warning("健康检查：读取数据库版本失败：%s", exc)

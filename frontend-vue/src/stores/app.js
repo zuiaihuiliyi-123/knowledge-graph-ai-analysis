@@ -44,6 +44,7 @@ export const useAppStore = defineStore('app', {
     token: localStorage.getItem(TOKEN_KEY) || '',
     user: readUser(),
     backendOnline: false,
+    learningDemo: false,
     healthChecked: false,
     // 健康检查进行中（App.vue 侧栏底部的状态点：检测中显示黄色脉冲）
     healthChecking: false,
@@ -158,7 +159,9 @@ export const useAppStore = defineStore('app', {
         // 与 axios 实例共用 VITE_API_BASE：前端单独部署时不能假定后端同源。
         const base = import.meta.env.VITE_API_BASE || ''
         const resp = await fetch(`${base}/health`, { signal: AbortSignal.timeout(3000) })
-        this.backendOnline = resp.ok
+        const info = await resp.json()
+        this.backendOnline = resp.ok && info.status === 'ok'
+        this.learningDemo = info.mode === 'learning_demo'
       } catch {
         this.backendOnline = false
       } finally {
@@ -168,11 +171,19 @@ export const useAppStore = defineStore('app', {
     },
 
     /** 收起 / 展开侧栏（持久化到 localStorage） */
-    toggleSidebar() {
-      this.sidebarCollapsed = !this.sidebarCollapsed
+    /**
+     * 设置侧栏折叠状态。
+     * persist=false 仅用于按视口自动收起（平板），不写入用户偏好，避免污染桌面端。
+     */
+    setSidebarCollapsed(collapsed, persist = true) {
+      this.sidebarCollapsed = collapsed
+      if (!persist) return
       try {
-        localStorage.setItem(SIDEBAR_KEY, this.sidebarCollapsed ? '1' : '0')
+        localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0')
       } catch { /* 存储不可用时仅本次会话生效 */ }
+    },
+    toggleSidebar() {
+      this.setSidebarCollapsed(!this.sidebarCollapsed)
     },
 
     /** 关闭右下角后端服务状态浮窗：本次登录会话内不再显示，下次登录重新出现 */

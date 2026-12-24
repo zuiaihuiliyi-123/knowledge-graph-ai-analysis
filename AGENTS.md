@@ -49,7 +49,7 @@ curl http://localhost:8000/health
 
 | 类型 | 位置 | 说明 |
 |---|---|---|
-| 自动化测试套件 | `backend/tests/` | pytest（单元 + 集成 + 方言/缓存层），**零外部依赖、不碰真实库**，`cd backend && python -m pytest tests -q`（292 用例约 24s） |
+| 自动化测试套件 | `backend/tests/` | pytest（单元 + 集成 + 方言/缓存层），**零外部依赖、不碰真实库**，`cd backend && python -m pytest tests -q`（379 用例约 160s） |
 | 端到端验证脚本 | `backend/test_*.py` | 自带断言、输出 `通过 N/M`，直接 `python test_xxx.py` 运行。多数会**真写 app.db 与 Neo4j 并自清** |
 | 评测脚本 | `backend/eval_*.py` | 知识抽取准确率 / ANN 对比 / 布隆过滤器等，只读，结果落 `backend/eval_data/*.json` |
 | 前端 e2e | `frontend-vue/tests/*.spec.ts` | Playwright，14 个 spec |
@@ -85,7 +85,7 @@ curl http://localhost:8000/health
 
 **前端**：`frontend-vue/`（Vue3 + Vite + Pinia + Element Plus），约 2.3 万行，是当前唯一前端。Streamlit 原型已从仓库移除。
 
-**AI 用量账本**：`t_ai_usage` + [core/usage.py](backend/app/core/usage.py) 记录真实 LLM/Embedding token（ContextVar 携带 user/course，抽取缓存命中不记账）；只记录、不限额，管理端 `/api/v1/admin/usage` 查看。原 Git 孤岛模块已删除，`langchain`/`chromadb` 死依赖已清理。
+**AI 网关与用量控制**：所有 OpenAI 兼容调用必须经 [core/ai_gateway.py](backend/app/core/ai_gateway.py)，SDK 内重试统一关闭；网关分类异常、只对可恢复传输错误做指数退避，并逐次记录 `t_ai_usage`（失败也计请求数，缓存命中不记账）。[core/usage.py](backend/app/core/usage.py) 的 ContextVar 携带 user/course/tenant（缺 tenant 时自动归属）；`AI_*_DAILY_TOKEN_LIMIT` 与 `AI_*_REQUESTS_PER_MINUTE` 支持全局/租户/课程/用户限额，默认 0 不限额，启用后 fail-closed。流式建连显式传 usage context，真实 token 在流结束后记一次。管理端 `/api/v1/admin/usage` 查看。原 Git 孤岛模块已删除，`langchain`/`chromadb` 死依赖已清理。
 
 ## RAG 检索链路（改问答必读）
 

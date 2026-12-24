@@ -211,7 +211,8 @@ class Settings:
 
     # 知识提取配置
     EXTRACTION_TIMEOUT: int = 60  # 秒
-    QA_TIMEOUT: int = 15  # 秒
+    QA_TIMEOUT: int = max(1, int(os.getenv("QA_TIMEOUT", "30")))
+    EMBEDDING_TIMEOUT: int = max(1, int(os.getenv("EMBEDDING_TIMEOUT", "15")))
 
     # 认证（JWT 签名密钥）
     # 取值优先级见文件上方 _load_secret_key()：合规环境变量 → 本地随机密钥文件 → 进程内随机。

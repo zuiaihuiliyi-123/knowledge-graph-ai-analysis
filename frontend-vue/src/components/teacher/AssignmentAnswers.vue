@@ -146,4 +146,9 @@ h3, p { margin: 6px 0; white-space: pre-wrap; }
 .answer, .reference { padding: 14px; margin: 12px 0 16px; background: #f1f5ff; border-radius: 10px; }
 .reference { background: #eef8f5; color: #11654e; }
 .el-textarea { margin: 12px 0; }
+
+/* 深色模式 */
+html.dark .meta { color: var(--text-secondary); }
+html.dark .answer { background: var(--primary-light); }
+html.dark .reference { background: rgba(61, 220, 151, .12); color: var(--color-success); }
 </style>

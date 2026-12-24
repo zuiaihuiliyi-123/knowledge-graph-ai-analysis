@@ -55,6 +55,22 @@ test('学生默认进入工作台，续读和图谱深链保留课程与资料',
   await expect(page.getByRole('link', { name: '问助教' })).toHaveAttribute('href', /tab=qa&course_id=3&document_id=7/)
 })
 
+test('深色模式：学习工作台与消息中心使用深色语义背景', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kg_theme', 'dark'))
+  await page.goto(BASE)
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
+  await expect(page.locator('.study-home h1')).toHaveCSS('color', 'rgb(237, 241, 251)')
+  await expect(page.locator('.study-home .panel').first()).toHaveCSS('background-color', 'rgb(20, 27, 48)')
+  await expect(page.locator('.study-home .quiet').first()).toHaveCSS('background-color', 'rgb(20, 27, 48)')
+  // 消息中心与掌握度画像共用 learningHub.css，这里抽查消息中心的卡片与标题。
+  await page.route('**/api/v1/study/messages', route => route.fulfill({ json: { code: 0, data: {
+    courses: home.courses, messages: [],
+  } } }))
+  await page.goto(BASE + '/messages')
+  await expect(page.locator('.hub .card').first()).toHaveCSS('background-color', 'rgb(20, 27, 48)')
+  await expect(page.locator('.hub h1')).toHaveCSS('color', 'rgb(237, 241, 251)')
+})
+
 test('任务续答只提交当前题，补练独立计入自由练习', async ({ page }) => {
   await page.goto(BASE)
   for (const isTask of [true, false]) {
@@ -99,8 +115,12 @@ test('小屏隐藏常驻侧栏，内容和答题区无横向裁切', async ({ pa
     await page.getByRole('button', { name: '稍后再做' }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
   }
-  await page.getByRole('button', { name: '打开学习导航' }).click()
-  await expect(page.getByRole('link', { name: '课程中心' })).toBeVisible()
+  // 合并作业改用侧栏抽屉承载移动端导航：只保留一个菜单按钮，不出现双汉堡。
+  await expect(page.locator('.mobile-menu-btn')).toHaveCount(1)
+  await page.locator('.mobile-menu-btn').click()
+  const sidebar = page.locator('#app-sidebar')
+  await expect(sidebar).toHaveClass(/is-open/)
+  await expect(sidebar.getByText('课程中心', { exact: true })).toBeVisible()
 })
 
 test('加载失败可重试，新生无课程时可直接进入加课页', async ({ page }) => {
@@ -181,4 +201,18 @@ test('手机画像能设定目标并进入练习', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
   await page.getByRole('button', { name: '开始练习' }).click()
   await expect(page.getByRole('dialog')).toContainText(question.stem)
+})
+
+test('独立演示版保留阅读，提示功能限制并隐藏图谱和问答', async ({ page }) => {
+  await page.route('**/health', route => route.fulfill({ json: { status: 'ok', mode: 'learning_demo' } }))
+  await page.goto(BASE)
+  await expect(page.getByText(/独立演示版 · 可体验课程/)).toBeVisible()
+  await expect(page.getByRole('link', { name: '继续阅读' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '知识图谱' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '问助教' })).toHaveCount(0)
+  await expect(page.getByText('后端服务在线')).toHaveCount(0)
+  // 新会话没有选课，学习空间按现有规则退回总览并提示选课。
+  await page.goto(BASE + '/student?tab=qa')
+  await expect(page).toHaveURL(/tab=overview/)
+  await expect(page.getByRole('tab', { name: '智能问答' })).toHaveCount(0)
 })

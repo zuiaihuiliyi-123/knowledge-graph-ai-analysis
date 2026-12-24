@@ -1,6 +1,17 @@
 """图谱编辑请求模型（节点 / 关系）。"""
 
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class FusionReview(BaseModel):
+    document_id: int = Field(gt=0)
+    other_id: int = Field(gt=0)
+    left_id: str = Field(min_length=1, max_length=191)
+    right_id: str = Field(min_length=1, max_length=191)
+    revision: int = Field(ge=0)
+    decision: Literal["ACCEPT", "REJECT", "RESET"]
 
 
 class NodeCreate(BaseModel):

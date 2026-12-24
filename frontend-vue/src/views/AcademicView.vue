@@ -1488,4 +1488,18 @@ loadCourses()
 .poll-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .poll-opt { width: 110px; font-size: 13px; }
 .poll-count { width: 60px; text-align: right; font-size: 13px; color: #6b7280; }
+
+/* 深色模式：沿用全局语义色，避免白色卡片和暗色正文 */
+html.dark .ac-kicker,
+html.dark .muted,
+html.dark .poll-count { color: var(--text-secondary); }
+html.dark .sum-item { background: var(--bg-card); border-color: var(--border-light); }
+html.dark .sum-item span { color: var(--text-secondary); }
+html.dark .sum-item b { color: var(--text-primary); }
+html.dark .ac-tabs,
+html.dark .card { background: var(--bg-card); border-color: var(--border-light); }
+html.dark .class-tag,
+html.dark .group-card { border-color: var(--border-light); }
+html.dark .archive-box { border-top-color: var(--border-light); }
+html.dark .link-btn { color: var(--color-primary); }
 </style>

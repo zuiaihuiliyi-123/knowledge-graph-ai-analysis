@@ -1,6 +1,7 @@
 """知识点/题目向量与 BLOB 序列化。"""
 
 import json
+from .. import dialect
 from ..connection import (_now, _vec_to_blob)
 
 class EmbeddingsMixin:
@@ -18,7 +19,10 @@ class EmbeddingsMixin:
         model：生成该向量的 embedding 模型名。写入方必须传当前配置值；
         留空表示未知（兼容旧调用方），`ensure_index` 会把 NULL 视为过期并重建。
         """
-        return self._execute(
+        return self._execute(self._KP_UPSERT, (course_id, document_id, kp_id, json.dumps(embedding),
+                                              _vec_to_blob(embedding), model, _now()))
+
+    _KP_UPSERT = (
             "INSERT INTO t_kp_embedding "
             "(course_id, document_id, kp_id, embedding, embedding_blob, model, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?) "
@@ -26,10 +30,26 @@ class EmbeddingsMixin:
             "document_id = excluded.document_id, "
             "embedding = excluded.embedding, embedding_blob = excluded.embedding_blob, "
             "model = excluded.model, "
-            "updated_at = excluded.updated_at",
-            (course_id, document_id, kp_id, json.dumps(embedding),
-             _vec_to_blob(embedding), model, _now()),
-        )
+            "updated_at = excluded.updated_at")
+
+    def save_document_vectors(self, course_id, document_id, pairs, model, *, replace=False):
+        """外部请求结束后再锁定文档并批量写入，避免删除后被迟到的请求写回。"""
+        rows = [(course_id, document_id, kp, json.dumps(vec), _vec_to_blob(vec), model, _now())
+                for kp, vec in pairs]
+        if not rows:
+            raise ValueError("向量结果为空")
+        with self._connect() as conn:
+            if not dialect.is_mysql():
+                conn.execute("BEGIN IMMEDIATE")
+            query = "SELECT doc_id FROM t_document WHERE course_id=? AND doc_id=?"
+            if dialect.is_mysql():
+                query += " FOR UPDATE"
+            if document_id is not None and not conn.execute(query, (course_id, document_id)).fetchone():
+                raise ValueError("文档已删除或不属于当前课程")
+            if replace:
+                self.delete_embeddings_by_document(course_id, document_id, conn=conn)
+            conn.executemany(self._KP_UPSERT, rows)
+            conn.commit()
 
 
     def get_embeddings_by_document(self, course_id: int, document_id) -> list:
@@ -47,6 +67,14 @@ class EmbeddingsMixin:
             result.append({"kp_id": r["kp_id"], "embedding": vec})
         return result
 
+
+    def indexed_document_ids(self, course_id):
+        """只返回现存文档，避免课程提问对每份文档分别查一次索引。"""
+        rows = self._query(
+            "SELECT DISTINCT d.doc_id FROM t_document d JOIN t_kp_embedding e "
+            "ON d.course_id=e.course_id AND d.doc_id=e.document_id WHERE d.course_id=?",
+            (course_id,))
+        return [row["doc_id"] for row in rows]
 
     def get_embedding_kp_ids(self, course_id: int, document_id) -> set:
         """该文档已存向量的 kp_id 集合（向量索引新鲜度比对专用）。

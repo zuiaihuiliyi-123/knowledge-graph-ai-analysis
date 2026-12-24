@@ -159,9 +159,10 @@ export const api = {
   // ---- 知识图谱（G6 格式） ----
   /** 图谱接口（Phase 8：按 course_id + document_id 隔离）：
    *  { nodes: [{id,label,type,description,properties}], edges: [...] } */
-  compareGraph: (courseId, documentId, otherId) =>
+  reviewFusion: (courseId, body) => request.post(`/api/v1/graph/${courseId}/fusion-review`, body),
+  compareGraph: (courseId, documentId, otherId, confirmed = false) =>
     request.get(`/api/v1/graph/${courseId}/fusion-preview`, {
-      params: { document_id: documentId, other_id: otherId },
+      params: { document_id: documentId, other_id: otherId, confirmed_only: confirmed },
     }),
   getGraphV1: (courseId, documentId, params = {}, options = {}) =>
     request.get(`/api/v1/graph/${courseId}`, {
@@ -315,7 +316,7 @@ export const api = {
       params: { course_id: courseId, question_id: questionId || undefined },
     }),
   getQuestionDetail: (questionId) => request.get(`/api/v1/questions/${questionId}`),
-  draftQuestion: (data) => request.post('/api/v1/questions/draft', data, { timeout: 60000 }),
+  draftQuestion: (data) => request.post('/api/v1/questions/draft', data, { timeout: 240000 }),
   createQuestion: (data) => request.post('/api/v1/questions', data),
   /** 修改题目（未传字段沿用原值） */
   updateQuestion: (questionId, data) => request.put(`/api/v1/questions/${questionId}`, data),

@@ -598,7 +598,7 @@ onMounted(() => {
   flex: 1;
   padding: 14px 16px;
   border-radius: 10px;
-  background: #fafbfc;
+  background: var(--bg-card, #fafbfc);
   border: 1px solid #f0f2f5;
 }
 .class-kpi-value {
@@ -715,7 +715,7 @@ onMounted(() => {
   margin-right: 2px;
 }
 .class-kpi {
-  background: #fff;
+  background: var(--bg-card, #fff);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);

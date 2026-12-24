@@ -41,6 +41,19 @@ os.environ.update(
 from app.core.sql_database import sql_db as db
 from app.core.security import hash_password
 from app.main import app
+from fastapi.responses import JSONResponse
+from app.core.response import error
+
+app.state.learning_demo = True
+
+
+@app.middleware("http")
+async def demo_capabilities(request, call_next):
+    """独立库只有学习样例，避免深链或旧客户端触发真实检索。"""
+    if request.url.path.startswith(("/api/v1/qa/", "/api/v1/graph/")):
+        return JSONResponse(error(3000, "独立演示版未启用图谱与智能问答，请使用完整版。"))
+    return await call_next(request)
+
 
 if Path(db.db_path).resolve() != root / "demo.db":
     raise RuntimeError("演示库路径异常")

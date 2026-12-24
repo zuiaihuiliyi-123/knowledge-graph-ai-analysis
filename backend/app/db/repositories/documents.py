@@ -182,8 +182,17 @@ class DocumentsMixin:
 
 
     def delete_document(self, doc_id: int) -> int:
-        """删除单个文档记录（仅删除 t_document 行；图谱/向量/学习/收藏清理由上层 Phase 8/9 完成）"""
+        """文档删除和最后一次向量清理同事务提交，覆盖并发建索引窗口。"""
+        from ...services.vector_index import vector_index
         with self._connect() as conn:
+            row = conn.execute("SELECT course_id FROM t_document WHERE doc_id=?", (doc_id,)).fetchone()
+            if not row:
+                return 0
+            cid = row["course_id"]
             cur = conn.execute("DELETE FROM t_document WHERE doc_id = ?", (doc_id,))
+            conn.execute("DELETE FROM t_cross_fusion WHERE course_id=? AND (document_id=? OR other_id=?)",
+                         (cid, doc_id, doc_id))
+            self.delete_embeddings_by_document(cid, doc_id, conn=conn)
             conn.commit()
-            return cur.rowcount
+        vector_index.invalidate(kind="kp", course_id=cid)
+        return cur.rowcount

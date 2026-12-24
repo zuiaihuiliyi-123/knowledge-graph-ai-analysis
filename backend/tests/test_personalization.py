@@ -160,3 +160,70 @@ def test_draft_gateway(client, teacher, sql_db_ready, monkeypatch):
     draft = response["data"]
     assert draft["answer"] == "A" and draft["options"][0] == {"key": "A", "text": "先进先出"}
     assert draft["quote"] == "先进先出"
+
+
+def test_review_lifecycle(client, teacher, sql_db_ready, monkeypatch, auth_helpers):
+    from app.services.kg_manager import KnowledgeGraphManager
+    db, uid = sql_db_ready, teacher["user_id"]
+    cid = db.create_course("跨文档审核", uid, tenant_id=1)
+    a, b = [db.create_document(cid, uid, f"{i}.pdf", "PDF", 100) for i in range(2)]
+    graphs = {a: graph(("a", "队列"), ("x", "广搜")), b: graph(("b", "队列"), ("y", "遍历"))}
+    monkeypatch.setattr(KnowledgeGraphManager, "get_graph_v1", lambda cid, did, limit: graphs[did])
+    url = f"/api/v1/graph/{cid}/fusion-"
+    h = teacher["headers"]
+
+    def view(left=a, right=b):
+        return client.get(url + f"preview?document_id={left}&other_id={right}&confirmed_only=true",
+                          headers=h).json()["data"]
+
+    def review(revision, decision, x="a", y="b", headers=h):
+        return client.post(url + "review", headers=headers, json={
+            "revision": revision, "decision": decision, "left_id": x, "right_id": y,
+            "document_id": a, "other_id": b,
+        })
+
+    assert view()["merged"] == 0
+    assert review(0, "ACCEPT", headers=auth_helpers.make_user()["headers"]).status_code == 403
+    assert review(0, "ACCEPT", "b", "a").json()["code"] == 4009
+    assert review(0, "ACCEPT").json()["code"] == 0
+    assert view(b, a)["merged"] == 1
+    assert review(0, "RESET").json()["code"] == 4009
+    assert review(1, "ACCEPT", "x", "b").json()["code"] == 4009
+    assert review(1, "RESET").json()["code"] == 0
+    assert review(2, "REJECT").json()["code"] == 0
+    assert view()["decisions"][0]["status"] == "REJECT"
+    assert review(3, "ACCEPT", "x", "y").json()["code"] == 0
+    assert view()["merged"] == 1
+    db.delete_fusion_by_document(cid, b)
+    assert not db.cross_reviews(cid, a, b)
+
+
+def test_material_retry_and_save(client, teacher, sql_db_ready, monkeypatch):
+    from types import SimpleNamespace
+    from app.services import question_draft
+    import json
+    db, uid = sql_db_ready, teacher["user_id"]
+    cid = db.create_course("出题审核", uid, tenant_id=1)
+    did = db.create_document(cid, uid, "讲义.pdf", "PDF", 12)
+    calls = []
+
+    def chat(self, **kwargs):
+        calls.append(kwargs["messages"])
+        obj = dict(stem="队列遵循______原则。", options=["先进先出"], analysis="先到先出", quote="先进先出")
+        msg = SimpleNamespace(content=json.dumps(obj) if len(calls) == 2 else "非法 JSON")
+        return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+    monkeypatch.setattr(question_draft.settings, "LLM_API_KEY", "mock")
+    monkeypatch.setattr(question_draft.AIGateway, "chat", chat)
+    h = teacher["headers"]
+    base = dict(course_id=str(cid), document_id=str(did))
+    body = dict(**base, q_type="FILL", difficulty=2, material="队列先进先出")
+    draft = client.post("/api/v1/questions/draft", headers=h, json=body).json()["data"]
+    assert len(calls) == 2 and draft["options"][0]["answer"] == "先进先出"
+    assert not db._query("SELECT * FROM t_question WHERE course_id=?", (cid,))
+    result = client.post("/api/v1/questions/import/commit", headers=h,
+                         json=dict(**base, items=[draft, draft], activate=True, source="LLM")).json()["data"]
+    assert db._query_one("SELECT source FROM t_question_import_batch WHERE batch_id=?", (result["batch_id"],))["source"] == "LLM"
+    assert result["imported"] == 1 and result["skipped"][0]["index"] == 1
+    assert client.post("/api/v1/questions/draft", headers=h, json=body).json()["code"] == 4009
+    assert len(calls) == 4

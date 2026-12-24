@@ -51,7 +51,7 @@ cd frontend-vue && npm run lint           # ESLint；npm run lint:fix 可自动�
 curl http://localhost:8000/health
 ```
 
-**验证手段**——`backend/tests/` 有 pytest 套件（292 用例，零外部依赖），另有成体系的手工验证脚本：
+**验证手段**——`backend/tests/` 有 pytest 套件（379 用例，零外部依赖），另有成体系的手工验证脚本：
 
 | 类型 | 位置 | 说明 |
 |---|---|---|

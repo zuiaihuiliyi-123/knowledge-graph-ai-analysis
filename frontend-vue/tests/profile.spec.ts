@@ -79,11 +79,13 @@ test('学生：上传头像 → 侧边栏显示头像图片', async ({ page }) =
   await expect(page.locator('.app-sidebar .user-avatar-img').first()).toBeVisible({ timeout: 15000 })
 })
 
-test('回归：侧边栏「退出」按钮仍然可用', async ({ page }) => {
+test('回归：侧边栏账号菜单中的「退出登录」仍然可用', async ({ page }) => {
   await registerAndLogin(page, `e2e_prof_s_${RUN}`, 'student')
 
-  // 退出前会弹 ElMessageBox 确认框（handleLogout），必须点「确定」才会真正登出
-  await page.getByRole('button', { name: '退出' }).click()
+  // 改造后退出入口收进侧栏用户块（账号菜单），先打开菜单再点「退出登录」。
+  // 退出前还会弹 ElMessageBox 确认框（handleLogout），必须点「确定」才会真正登出。
+  await page.locator('#app-sidebar').getByRole('button', { name: /账号菜单/ }).click()
+  await page.getByRole('menuitem', { name: '退出登录' }).click()
   await page.locator('.el-message-box').getByRole('button', { name: '确定' }).click()
   await page.waitForURL(/\/login/, { timeout: 20000 })
   const token = await page.evaluate(() => localStorage.getItem('kg_token'))

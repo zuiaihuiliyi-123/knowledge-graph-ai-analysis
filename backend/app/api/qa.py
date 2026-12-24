@@ -6,6 +6,8 @@
 - `POST /ask/stream`：SSE 流式返回（先 sources，再逐块 delta，最后 done），
   用于「边生成边显示」，首字延迟从「等整段生成完」降到「等首个 token」。
 """
+import asyncio
+import logging
 import json
 
 from fastapi import APIRouter, Depends
@@ -21,6 +23,8 @@ from ..schemas.qa import QuestionRequest
 router = APIRouter(prefix="/api/v1/qa", tags=["智能问答"])
 
 qa_service = QAService()
+_logger = logging.getLogger(__name__)
+_RETRIEVAL_ERROR = "课程知识检索暂时不可用，请稍后重试或联系管理员检查图谱服务。"
 
 
 def _resolve_scope(request: QuestionRequest, current_user: dict):
@@ -55,7 +59,7 @@ async def ask_question(request: QuestionRequest, current_user: dict = Depends(ge
     - 未传 course_id（AI 悬浮窗在未选课程时的调用）：检索范围收敛为
       「当前用户可访问的课程」，不再退化成全库扫描。
     """
-    allowed_ids, denied = _resolve_scope(request, current_user)
+    allowed_ids, denied = await asyncio.to_thread(_resolve_scope, request, current_user)
     if denied is not None:
         return denied
 
@@ -68,13 +72,18 @@ async def ask_question(request: QuestionRequest, current_user: dict = Depends(ge
     with track_usage("qa", user_id=current_user["user_id"],
                      course_id=request.course_id, document_id=request.document_id,
                      source="api"):
-        result = await qa_service.ask_with_sources(
-            request.question, request.course_id,
-            request.document_id, allowed_ids=allowed_ids)
+        try:
+            result = await qa_service.ask_with_sources(
+                request.question, request.course_id,
+                request.document_id, allowed_ids=allowed_ids)
+        except Exception:
+            _logger.exception("问答检索失败")
+            return error(3000, _RETRIEVAL_ERROR)
 
     return success({
         "question": request.question,
         "answer": result["answer"],
+        "error": result.get("error", False),
         # 结构化引用来源（kp_id/name/category/description），供前端"证据链"展示
         "sources": result["sources"],
         # 本次实际检索方式：vector / keyword（降级）/ empty。前端据此在降级时给出可见提示。
@@ -98,7 +107,7 @@ async def ask_question_stream(request: QuestionRequest,
     响应头带 `X-Accel-Buffering: no`：反向代理（Nginx 等）默认会缓冲响应，
     不关掉的话前端仍会「一次性出现」，流式等于没做。
     """
-    allowed_ids, denied = _resolve_scope(request, current_user)
+    allowed_ids, denied = await asyncio.to_thread(_resolve_scope, request, current_user)
     if denied is not None:
         return denied
 
@@ -116,8 +125,9 @@ async def ask_question_stream(request: QuestionRequest,
                         yield ": ping\n\n"
                         continue
                     yield _sse(item["event"], item["data"])
-        except Exception as exc:  # noqa: BLE001 - 流已开始，只能以 error 事件告知
-            yield _sse("error", {"message": f"问答流中断：{exc}"})
+        except Exception:
+            _logger.exception("流式问答检索失败")
+            yield _sse("error", {"message": _RETRIEVAL_ERROR})
 
     return StreamingResponse(
         event_stream(),

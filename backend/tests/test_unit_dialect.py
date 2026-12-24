@@ -169,3 +169,25 @@ class TestMysqlSchema:
         joined = "\n".join(stmts)
         assert "datetime('now'" not in joined
         assert "AUTOINCREMENT" not in joined
+
+
+def test_admin_activity_derived_table_alias(mysql_mode):
+    """MySQL 1248 回归：最近活动的 UNION 派生表必须有独立别名。"""
+    import re
+    from app.db.repositories.admin import AdminMixin
+
+    sql = dialect.translate_dml(AdminMixin._LAST_ACTIVE_SQL)
+    assert not re.search(r"\)\s*\)\s+AS\s+last_active\b", sql, re.I)
+
+
+@pytest.mark.parametrize("group", ["operation", "provider", "model", "user", "course"])
+def test_usage_group_key_mysql(mysql_mode, monkeypatch, group):
+    """MySQL 1064 回归：分组结果保留前端 key 字段，同时避开保留字。"""
+    from app.db.database import sql_db
+
+    def check_query(sql, params):
+        assert " AS `key`," in dialect.translate_dml(sql)
+        return []
+
+    monkeypatch.setattr(sql_db, "_query", check_query)
+    sql_db.usage_grouped(14, group)

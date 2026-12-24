@@ -49,6 +49,13 @@
 - **系统监控**：真实请求量、响应耗时与错误统计；AI token 用量账本（按场景/用户/课程分组，只记录不估算金额）；审计日志
 - **知识融合**：文档级实体消歧候选扫描、人工审核、应用与撤销
 
+### 界面与体验
+
+- **响应式**：平板自动收起侧栏、手机端抽屉导航，弹窗与表格卡片在 390px 视口不溢出
+- **深色模式**：跟随系统 / 浅色 / 深色三态切换，登录页、注册页与顶栏均可切换并持久化
+- **首屏性能**：Element Plus 按需引入、G6 / ECharts 路由懒加载，首屏 JS/CSS 约 634 KB（gzip 约 197 KB）
+- **无障碍**：跳过导航、抽屉焦点陷阱与归还、`aria-label`、减动效支持
+
 ## 技术栈
 
 | 层次 | 技术 |
@@ -142,6 +149,7 @@ python start.py
 - 关系型数据库默认 MySQL：库不存在时后端自动建库，表结构由 Alembic 迁移；没有 MySQL 时把 `DB_BACKEND` 改为 `sqlite` 即可零安装运行；
 - Neo4j 可用时脚本会复用/尝试启动本地实例；不可用时仍会启动前后端，只降级图谱相关功能；
 - 环境检查：`python start.py --check`；仅前端/仅后端：`--frontend-only` / `--backend-only`。
+- 手机 / 平板访问：`python start.py --lan`，与电脑连接同一 Wi-Fi 后打开终端打印的 `http://<局域网IP>:5173`（首次可能需在系统防火墙允许 Node.js / Python 入站）。
 
 完整参数与数据库行为见 [docs/一键启动说明.md](docs/一键启动说明.md)。
 
@@ -325,7 +333,7 @@ cd frontend-vue && npm run lint
 npm run build
 ```
 
-- 后端共 **74 个 `test_*.py`** 验证脚本与 **13 个 `eval_*.py`** 评测脚本；前端有 **14 个 Playwright spec**
+- 后端共 **74 个 `test_*.py`** 验证脚本与 **13 个 `eval_*.py`** 评测脚本；前端有 **15 个 Playwright spec**
 - **CI**（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在每次 push / PR 执行：后端 ruff + `import app.main` 冒烟，前端 ESLint + `vite build`
 - ⚠️ 多数验证脚本会**真实写入** `app.db` 与 Neo4j（创建账号、课程、节点后自行清理）。建议在专用环境运行，跑完核对数据是否复原；因此它们**不放进 CI**
 - 评测运行步骤见 [评测运行简明教程](docs/评测运行简明教程.md)
@@ -350,6 +358,7 @@ npm run build
 | [文档级知识融合与实体消歧实施报告](docs/文档级知识融合与实体消歧实施报告.md) | 候选扫描、审核、应用与撤销 |
 | [论文算法复现实验](docs/论文算法复现实验.md) | 召回 / ANN 排序 / 去重对比实验 |
 | [问题修复记录](docs/问题修复记录.md) | 真实缺陷的定位与修复过程 |
+| [前端响应式与无障碍规范](docs/前端响应式与无障碍规范.md) | 响应式断点、深色主题、键盘焦点与首屏性能约定 |
 | [评测运行简明教程](docs/评测运行简明教程.md) | 三步跑通抽取准确率评测 |
 
-完整文档索引（29 份，按需求 / 设计 / 评测 / 交付 / 过程记录分类）见 [`docs/README.md`](docs/README.md)；答辩 PPT、讲稿与 AI 使用验证报告见 [`materials/`](materials/)。
+完整文档索引（按需求 / 设计 / 评测 / 交付 / 过程记录分类）见 [`docs/README.md`](docs/README.md)；答辩 PPT、讲稿与 AI 使用验证报告见 [`materials/`](materials/)。

@@ -5,6 +5,7 @@
 
     <!-- 右侧注册区 -->
     <div class="form-panel">
+      <ThemeToggle class="register-theme-toggle" />
       <div class="register-card">
         <div class="form-brand-row">
           <div class="form-logo"><BrandMark :size="26" /></div>
@@ -98,6 +99,7 @@ import { useAppStore } from '../stores/app'
 import AuthBrandPanel from '../components/AuthBrandPanel.vue'
 import BackendStatusCard from '../components/BackendStatusCard.vue'
 import BrandMark from '../components/BrandMark.vue'
+import ThemeToggle from '../components/ThemeToggle.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -114,7 +116,7 @@ const statusClass = computed(() => {
 const statusText = computed(() => {
   if (store.healthChecking || !store.healthChecked) return '正在检测后端服务…'
   return store.backendOnline
-    ? '后端服务在线，可正常注册'
+    ? (store.learningDemo ? '独立演示版 · 图谱与智能问答未启用' : '后端服务在线，可正常注册')
     : '服务暂时不可用，请稍后重试或联系管理员'
 })
 
@@ -213,7 +215,12 @@ onMounted(() => {
 .register-page {
   min-height: 100vh;
   display: flex;
-  background: #f3f5fb;
+  background: var(--bg-page);
+}
+.register-theme-toggle {
+  position: absolute;
+  top: 22px;
+  right: 24px;
 }
 
 /* ============ 右侧表单区 ============ */
@@ -267,7 +274,7 @@ onMounted(() => {
   color: var(--text-muted);
   line-height: 1.7;
   background: var(--brand-50);
-  border: 1px solid #e3ebff;
+  border: 1px solid var(--border-color);
   border-radius: 10px;
   padding: 10px 12px;
 }

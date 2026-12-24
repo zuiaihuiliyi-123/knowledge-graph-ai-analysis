@@ -2,15 +2,18 @@
   <div class="admin-system">
     <PageHeader title="系统监控" desc="各组件状态为真实探测结果；指标为当前进程内存计数，不做估算与虚构">
       <template #extra>
-        <span class="stats-text" v-if="metrics.uptime_seconds !== undefined">
+        <span class="stats-text" v-if="systemReady && metrics.uptime_seconds !== undefined">
           已运行 {{ fmtUptime(metrics.uptime_seconds) }}
         </span>
         <el-button :loading="loading" @click="load">重新检测</el-button>
       </template>
     </PageHeader>
 
+    <el-alert v-if="systemError" type="error" :closable="false" show-icon
+              title="系统状态加载失败，请重新检测" :description="systemError" />
+    <div v-else-if="!systemReady" class="empty-line">正在检测系统状态…</div>
     <!-- 组件状态 -->
-    <el-card class="page-card" shadow="never">
+    <el-card v-if="systemReady" class="page-card" shadow="never">
       <template #header>
         <div class="card-header">
           <span class="ch-title">组件状态</span>
@@ -43,7 +46,7 @@
     </el-card>
 
     <!-- 运行指标 -->
-    <el-card class="page-card" shadow="never">
+    <el-card v-if="systemReady" class="page-card" shadow="never">
       <template #header>
         <div class="card-header">
           <span class="ch-title">运行指标</span>
@@ -150,7 +153,10 @@
           <span class="ch-sub">只记录真实上报的 token，不估算金额；未上报调用单独计数</span>
         </div>
       </template>
-      <div class="metric-row">
+      <el-alert v-if="usageError" type="error" :closable="false" show-icon
+                title="AI 用量加载失败，请重新检测" :description="usageError" />
+      <div v-else-if="!usageReady" class="empty-line">正在读取 AI 用量…</div>
+      <div v-if="usageReady" class="metric-row">
         <MetricTile label="调用次数" :value="usageTotals.calls ?? 0"
                     :icon="MagicStick" tone="violet" />
         <MetricTile label="总 token" :value="usageTotals.total_tokens ?? 0"
@@ -158,7 +164,7 @@
         <MetricTile label="未上报调用" :value="usageTotals.unreported ?? 0"
                     :icon="WarningFilled" tone="amber" hint="上游未返回 usage" />
       </div>
-      <el-table :data="usageGroups" size="small">
+      <el-table v-if="usageReady" :data="usageGroups" size="small">
         <el-table-column prop="label" label="场景" min-width="180" />
         <el-table-column label="调用" width="100">
           <template #default="{ row }"><span class="num">{{ row.calls }}</span></template>
@@ -171,7 +177,7 @@
     </el-card>
 
     <!-- 资源统计 -->
-    <div class="two-col">
+    <div v-if="systemReady" class="two-col">
       <el-card class="page-card" shadow="never">
         <template #header>
           <div class="card-header"><span class="ch-title">文档解析 / 抽取状态</span></div>
@@ -218,7 +224,7 @@
     </div>
 
     <!-- 平台计数 -->
-    <el-card class="page-card" shadow="never">
+    <el-card v-if="systemReady" class="page-card" shadow="never">
       <template #header>
         <div class="card-header"><span class="ch-title">平台数据规模</span></div>
       </template>
@@ -307,7 +313,6 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import {
   Connection, WarningFilled, CircleCheck, CircleClose, Files, MagicStick,
 } from '@element-plus/icons-vue'
@@ -316,6 +321,10 @@ import MetricTile from '../../components/admin/MetricTile.vue'
 import { api } from '../../api'
 
 const loading = ref(false)
+const systemReady = ref(false)
+const usageReady = ref(false)
+const systemError = ref('')
+const usageError = ref('')
 const components = ref([])
 const metrics = ref({ requests: {}, llm: {} })
 const topPaths = ref([])
@@ -395,13 +404,10 @@ function fmtUptime(sec) {
   return `${m} 分 ${s % 60} 秒`
 }
 
-async function load() {
-  loading.value = true
+async function loadSystem() {
+  systemError.value = ''
   try {
-    const [data, usageData] = await Promise.all([
-      api.adminSystem(),
-      api.adminUsage({ days: 14, group_by: 'operation' }),
-    ])
+    const data = await api.adminSystem()
     components.value = data.components || []
     metrics.value = data.metrics || { requests: {}, llm: {} }
     topPaths.value = data.metrics?.top_paths || []
@@ -409,10 +415,31 @@ async function load() {
     docStatus.value = data.document_status || {}
     counts.value = data.counts || {}
     tableRows.value = data.table_rows || []
-    usageTotals.value = usageData?.totals || {}
-    usageGroups.value = usageData?.groups || []
+    systemReady.value = true
   } catch (e) {
-    ElMessage.error(e?.message || '系统状态检测失败')
+    systemReady.value = false
+    systemError.value = e?.message || '无法获取组件状态'
+  }
+}
+
+async function loadUsage() {
+  usageError.value = ''
+  try {
+    const data = await api.adminUsage({ days: 14, group_by: 'operation' })
+    usageTotals.value = data.totals || {}
+    usageGroups.value = data.groups || []
+    usageReady.value = true
+  } catch (e) {
+    usageReady.value = false
+    usageError.value = e?.message || '无法获取用量统计'
+  }
+}
+
+async function load() {
+  loading.value = true
+  try {
+    // 两块数据各自渲染，等两项都结束后再恢复刷新按钮。
+    await Promise.allSettled([loadSystem(), loadUsage()])
   } finally {
     loading.value = false
   }

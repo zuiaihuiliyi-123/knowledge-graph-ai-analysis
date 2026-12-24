@@ -86,7 +86,7 @@ class UsageMixin:
         elif join == "course":
             join_sql = "LEFT JOIN t_course c ON c.course_id = us.course_id "
         return self._query(
-            f"SELECT us.{key_col} AS key, {label_expr} AS label, "
+            f"SELECT us.{key_col} AS `key`, {label_expr} AS label, "
             "COUNT(*) AS calls, "
             "COALESCE(SUM(us.request_count), 0) AS requests, "
             "COALESCE(SUM(us.total_tokens), 0) AS tokens "
