@@ -47,15 +47,67 @@ class PracticeMixin:
     def add_answer_record(self, user_id: int, course_id: int, document_id, question_id: int,
                           user_answer, is_correct: bool, score: float = 0,
                           grade_source: str = "AUTO", grade_status: str = "GRADED",
-                          task_id: int | None = None) -> int | None:
+                          task_id: int | None = None, exam_attempt_id: int | None = None) -> int | None:
         """追加一条答题记录（不覆盖历史，同一题可多次作答）。
 
         grade_status 默认 'GRADED'（客观题提交即判分，与历史行为一致）；
         主观题（FILL/ESSAY）由上层显式传 'PENDING'——提交只落库、不判分，等待教师批改。
+
+        教学管理扩展（截止 / 补交 / 考试）：
+        - 截止口径：t_task_student.due_ts（特殊截止时间）优先于 t_study_task.due_ts；
+        - 补交：allow_late=1 且未超过 late_due_ts（缺省 = 有效截止 + 7 天）仍可提交，记 late=1；
+        - 考试：传 exam_attempt_id 按作答尝试的 deadline_ts 判定；普通补交路径不允许绕过考试计时。
         """
         if grade_status not in ANSWER_GRADE_STATUS:
             grade_status = "GRADED"
         with self._connect() as conn:
+            late = 0
+            now = int(time.time())
+            if task_id is not None:
+                task = conn.execute(
+                    """SELECT t.task_id, t.withdrawn, t.due_ts, t.question_count,
+                              t.kind, t.allow_late, t.late_due_ts,
+                              s.user_id AS assigned, s.due_ts AS student_due_ts
+                       FROM t_study_task t
+                       LEFT JOIN t_task_student s ON s.task_id = t.task_id AND s.user_id = ?
+                       WHERE t.task_id = ? AND t.course_id = ?""",
+                    (user_id, task_id, course_id),
+                ).fetchone()
+                if task is None or task["withdrawn"] or task["assigned"] is None:
+                    return None
+                if not conn.execute(
+                    "SELECT 1 AS x FROM t_study_task_item WHERE task_id = ? AND question_id = ?",
+                    (task_id, question_id),
+                ).fetchone():
+                    return None
+                paper_count = conn.execute(
+                    """SELECT COUNT(*) AS n FROM t_study_task_item i
+                       JOIN t_task_paper q ON q.question_id = i.question_id AND q.task_id = i.task_id
+                       WHERE i.task_id = ? AND q.course_id = ?""",
+                    (task_id, course_id),
+                ).fetchone()["n"]
+                if paper_count != task["question_count"]:
+                    return None
+                if task["kind"] != "HOMEWORK" and exam_attempt_id is None:
+                    return None
+                if exam_attempt_id is not None:
+                    attempt = conn.execute(
+                        """SELECT attempt_id, status, deadline_ts FROM t_exam_attempt
+                           WHERE attempt_id = ? AND task_id = ? AND user_id = ?""",
+                        (exam_attempt_id, task_id, user_id),
+                    ).fetchone()
+                    if (attempt is None or attempt["status"] != "IN_PROGRESS"
+                            or now >= attempt["deadline_ts"]):
+                        return None
+                else:
+                    due = task["student_due_ts"] if task["student_due_ts"] is not None else task["due_ts"]
+                    if now >= due:
+                        if not task["allow_late"]:
+                            return None
+                        late_due = task["late_due_ts"] if task["late_due_ts"] is not None else due + 7 * 86400
+                        if now >= late_due:
+                            return None
+                        late = 1
             record_id = conn.execute(
                 "INSERT INTO t_answer_record "
                 "(user_id, course_id, document_id, question_id, user_answer, is_correct, "
@@ -68,18 +120,18 @@ class PracticeMixin:
                 # 与原作答同事务。重复提交、撤回、过期或错题号都不能留下多余的作答记录。
                 saved = conn.execute("""
                     INSERT OR IGNORE INTO t_study_task_answer
-                        (task_id, question_id, user_id, record_id)
-                    SELECT t.task_id, i.question_id, ?, ?
+                        (task_id, question_id, user_id, record_id, late)
+                    SELECT t.task_id, i.question_id, ?, ?, ?
                     FROM t_study_task t JOIN t_study_task_item i ON t.task_id = i.task_id
                     WHERE t.task_id = ? AND t.course_id = ? AND i.question_id = ?
-                      AND t.withdrawn = 0 AND t.due_ts > ?
+                      AND t.withdrawn = 0
                       AND EXISTS (SELECT 1 FROM t_task_student s WHERE s.task_id=t.task_id AND s.user_id=?)
                       AND t.question_count = (
                           SELECT COUNT(*) FROM t_study_task_item j
                           JOIN t_task_paper q ON q.question_id = j.question_id AND q.task_id=j.task_id
                           WHERE j.task_id = t.task_id AND q.course_id = t.course_id
                       )
-                """, (user_id, record_id, task_id, course_id, question_id, int(time.time()), user_id))
+                """, (user_id, record_id, late, task_id, course_id, question_id, user_id))
                 if saved.rowcount != 1:
                     conn.rollback()
                     return None

@@ -224,7 +224,7 @@ import { ElMessageBox } from 'element-plus'
 import {
   HomeFilled, DataAnalysis, Reading, User, UserFilled, EditPen, Notebook, Compass, Fold, Expand, SwitchButton, Share,
   Lock, CircleClose, Folder, Monitor, Document, Guide, Star, Connection, ChatDotRound, ArrowDown,
-  OfficeBuilding, Menu, Bell, Aim,
+  OfficeBuilding, Menu, Bell, Aim, School, Calendar,
 } from '@element-plus/icons-vue'
 import { useAppStore } from './stores/app'
 import { api } from './api'
@@ -243,6 +243,7 @@ const teacherMenu = [
   { path: '/course-center/teaching', title: '教学工作台', icon: HomeFilled },
   { path: '/messages', title: '消息中心', icon: Bell },
   { path: '/teacher/assignments', title: '作业管理', icon: Reading },
+  { path: '/teacher/academic', title: '教学管理', icon: School },
   { path: '/course-center', title: '课程中心', icon: Folder },
   { path: '/dashboard', title: '数据总览', icon: DataAnalysis },
   { path: '/teacher', title: '课程管理', icon: EditPen },
@@ -262,6 +263,7 @@ const teacherMenu = [
 const navOpen = ref(false)
 const studentMenu = [
   { path: '/course-center/today', title: '今日学习', icon: HomeFilled },
+  { path: '/course-center/academic', title: '考试与课堂', icon: Calendar },
   { path: '/messages', title: '消息中心', icon: Bell },
   { path: '/mastery', title: '掌握度与路径', icon: Aim },
   { path: '/course-center', title: '课程中心', icon: Folder },
@@ -366,8 +368,10 @@ const breadcrumbs = computed(() => {
     '/messages': ['消息中心'],
     '/mastery': ['掌握度与路径'],
     '/teacher/assignments': ['作业管理'],
+    '/teacher/academic': ['教学管理'],
     '/course-center/teaching': ['教学工作台'],
     '/course-center/today': ['今日学习'],
+    '/course-center/academic': ['考试与课堂'],
     '/dashboard': ['数据总览'],
     '/teacher': ['课程管理', route.query.tab ? tabTitle(route.query.tab) : '我的课程'],
     '/student': ['学习空间', route.query.tab ? studentTabTitle(route.query.tab) : '学习总览'],

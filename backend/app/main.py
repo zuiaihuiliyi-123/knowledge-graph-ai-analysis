@@ -27,7 +27,7 @@ from .services.document_service import DocumentService
 from .api import (auth, courses, knowledge_graph, qa, learning_path, graph, documents,
                   learning, dashboard, favorites, teacher,
                   course_members, invites, profile, questions, practice, grading, study,
-                  admin, admin_fusion)
+                  admin, admin_fusion, academic)
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL, logging.INFO),
@@ -272,6 +272,7 @@ app.include_router(profile.router)
 app.include_router(questions.router)
 app.include_router(practice.router)
 app.include_router(study.router)
+app.include_router(academic.router)
 # 题库 Scope B：主观题（填空/解答）教师批改
 app.include_router(grading.router)
 # 管理员端：平台治理 / 用户管理 / 课程治理 / 资源管理 / 系统监控 / 审计日志

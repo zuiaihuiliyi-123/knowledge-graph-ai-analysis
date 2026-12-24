@@ -1,5 +1,6 @@
 """学生工作台与教师布置的课后练习。"""
 
+import json
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,7 +12,8 @@ from ..core.dependencies import get_current_user, require_teacher
 from ..core.permissions import Permissions
 from ..core.response import error, success
 from ..core.sql_database import sql_db
-from ..services import coursework, learning_hub
+from ..services import academic_service, coursework, learning_hub
+from ..services.academic_service import AcademicError
 from ..services.teaching_service import assignment_report, question_report, teaching_home
 from ..services.study_service import open_task, review_question, study_home
 
@@ -22,6 +24,12 @@ class StudyTaskRequest(BaseModel):
     title: str = Field(min_length=1, max_length=80)
     due_ts: int = Field(gt=0, le=253402300799)
     question_ids: list[int] = Field(min_length=1, max_length=50)
+    # 教学管理扩展：发布范围（全体/班级/分组/指定学生）、补交策略与关联章节
+    target_scope: str = "ALL"
+    target_ids: list[int] = []
+    allow_late: bool = False
+    late_due_ts: int | None = None
+    chapter_id: int | None = None
 
 
 def student(user: dict = Depends(get_current_user)):
@@ -47,7 +55,26 @@ def home(user: dict = Depends(student)):
 def publish(course_id: int, body: StudyTaskRequest, user: dict = Depends(course_teacher)):
     if not body.title.strip() or body.due_ts <= time.time():
         return error(4001, "请填写标题并选择未来的截止时间")
-    task_id = sql_db.publish_study_task(course_id, user["user_id"], body.title.strip(), body.due_ts, body.question_ids)
+    course = sql_db.get_course(course_id)
+    if course and course.get("teaching_archived_at"):
+        return error(4009, "课程已归档（只读），请先取消归档后再发布作业")
+    if body.allow_late and body.late_due_ts is not None and body.late_due_ts <= body.due_ts:
+        return error(4001, "补交截止时间必须晚于作业截止时间")
+    if body.chapter_id is not None:
+        chapter = sql_db.get_chapter(int(body.chapter_id))
+        if not chapter or chapter["course_id"] != course_id:
+            return error(4001, "所选章节不属于本课程")
+    try:
+        recipients, scope, ids = academic_service.resolve_targets(
+            course_id, body.target_scope, body.target_ids)
+    except AcademicError as exc:
+        return error(exc.code, exc.message)
+    task_id = sql_db.publish_study_task(
+        course_id, user["user_id"], body.title.strip(), body.due_ts, body.question_ids,
+        recipients=recipients, allow_late=body.allow_late, late_due_ts=body.late_due_ts,
+        target_scope=scope, target_ids=json.dumps(ids) if ids else None,
+        chapter_id=int(body.chapter_id) if body.chapter_id is not None else None,
+    )
     if not task_id:
         return error(4001, "请选取本课程已启用且不重复的题目")
     return success({"task_id": task_id})
@@ -106,6 +133,9 @@ class ExtensionRequest(BaseModel):
 
 @router.post("/courses/{course_id}/tasks/{task_id}/extend")
 def extend(course_id: int, task_id: int, body: ExtensionRequest, user: dict = Depends(course_teacher)):
+    course = sql_db.get_course(course_id)
+    if course and course.get("teaching_archived_at"):
+        return error(4009, "课程已归档（只读），请先取消归档")
     if body.due_ts <= time.time() or not sql_db.extend_study_task(course_id, task_id, body.due_ts):
         return error(4009, "请选择晚于原截止时间和当前时间的新期限，并确认作业仍有效")
     return success({"due_ts": body.due_ts})

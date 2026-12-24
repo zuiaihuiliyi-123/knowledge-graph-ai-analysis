@@ -2,6 +2,7 @@
 from .bootstrap import BootstrapMixin
 from .connection import ConnectionMixin
 from .migrations import MigrationMixin
+from .repositories.academic import AcademicMixin
 from .repositories.admin import AdminMixin
 from .repositories.courses import CoursesMixin
 from .repositories.documents import DocumentsMixin
@@ -31,6 +32,7 @@ class SQLDatabase(
     QuestionsMixin,
     PracticeMixin,
     StudyMixin,
+    AcademicMixin,
     FusionMixin,
     InviteCodesMixin,
     AdminMixin,

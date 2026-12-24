@@ -80,10 +80,24 @@ const router = createRouter({
       meta: { title: '作业详情', teaching: true },
     },
     {
+      // 教学管理与教务业务（成员 C）：学期归档 / 班级名单 / 章节进度 / 作业考试 / 组卷 / 资源 / 签到互动
+      path: '/teacher/academic',
+      name: 'academic',
+      component: () => import('../views/AcademicView.vue'),
+      meta: { title: '教学管理', teaching: true },
+    },
+    {
       path: '/course-center/today',
       name: 'study-home',
       component: () => import('../views/StudyHomeView.vue'),
       meta: { title: '今日学习' },
+    },
+    {
+      // 学生端：在线考试与限时测验、课堂签到与互动、作业请假
+      path: '/course-center/academic',
+      name: 'student-academic',
+      component: () => import('../views/StudentAcademicView.vue'),
+      meta: { title: '考试与课堂' },
     },
     {
       // 课程中心：教师 / 学生共用（我的课程 / 发现课程 / 加入课程）
@@ -241,7 +255,7 @@ router.beforeEach((to) => {
 
   if (to.meta.teaching && role !== 'teacher') return homeFor(role)
   if (to.name === 'messages' && role === 'admin') return homeFor(role)
-  if (['study-home','mastery'].includes(to.name) && role !== 'student') return homeFor(role)
+  if (['study-home','mastery','student-academic'].includes(to.name) && role !== 'student') return homeFor(role)
 
   // 管理员端：仅 admin 可进；学生 / 教师落到 /403（不是静默跳回自己首页，
   // 否则用户点了管理员链接却"什么都没发生"，无法判断是权限问题还是页面出错）

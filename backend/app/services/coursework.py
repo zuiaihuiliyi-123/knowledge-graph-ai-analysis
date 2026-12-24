@@ -23,6 +23,7 @@ def inbox(uid, ids):
          ORDER BY x.returned_at DESC,x.record_id DESC LIMIT 1) AS reason
         FROM t_task_student s JOIN t_study_task t ON t.task_id=s.task_id
         WHERE s.user_id=? AND t.course_id IN ({marks}) AND t.withdrawn=0 AND s.reminded>0
+        AND t.kind='HOMEWORK'
         AND t.due_ts>? AND t.question_count>(SELECT COUNT(*) FROM t_study_task_answer a
           WHERE a.task_id=t.task_id AND a.user_id=s.user_id)
         ORDER BY s.reminded DESC""",
@@ -84,7 +85,7 @@ def history(cid, tid):
 
 
 def gradebook(cid, term, weights=None):
-    tasks = db.study_tasks([cid], None)
+    tasks = db.study_tasks([cid], None, kinds=("HOMEWORK",))
     valid = {str(t["task_id"]) for t in tasks}
     if weights is not None:
         weights = {k: v for k, v in weights.items() if v}
